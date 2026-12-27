@@ -3,7 +3,7 @@ import os
 import sys
 
 APP_NAME = "Hayal Medya Vesikalık Pro"
-VERSION = "1.4.8"
+VERSION = "1.5.0"
 
 
 def app_dir() -> str:

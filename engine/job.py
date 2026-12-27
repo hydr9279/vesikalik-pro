@@ -26,7 +26,8 @@ DEFAULT_RETOUCH = {"leke": 55, "yumusatma": 25, "doku": 70, "parlama": 40, "goza
                    "stil": "", "stil_guc": 100, "spots": [], "geri_al": [],
                    "koruma": 85, "guvenli": True, "fircalar": [], "koruma_fircalar": [],
                    "pro": dict(DEFAULT_PRO), "klon": [], "keskin": dict(DEFAULT_KESKIN),
-                   "alan": [], "alan_taban": "yuz", "alan_yumusak": 40}
+                   "alan": [], "alan_taban": "yuz", "alan_yumusak": 40,
+                   "frekans": {"renk": 0, "ton": 0, "doku": 0, "yaricap": 50}}
 DEFAULT_GEOM = {"zoom": 1.0, "dx": 0.0, "dy": 0.0, "rot": 0.0, "duzlestir": True}
 DEFAULT_BG = {"tip": "auto", "renk": "#FFFFFF", "degrade": 1, "merkez_x": 0.5, "merkez_y": 0.38, "yayilma": 0.75,
               "sertlik": 1.3, "ic": None, "dis": None, "fon_aydinlat": 35, "fon_temizle": 60}
@@ -753,10 +754,12 @@ class Job:
         self._pre_key, self._pre_out, self._pre_skin = pre_key, out, skin_soft
         self._retouch_post(out, skin_soft, p, key)
 
-    _POST_KEYS = ("sicaklik", "pozlama", "kontrast", "stil", "stil_guc", "oto_beyaz", "oto_ofs", "keskin", "fircalar")
+    _POST_KEYS = ("sicaklik", "pozlama", "kontrast", "stil", "stil_guc", "oto_beyaz", "oto_ofs", "keskin", "fircalar", "frekans")
 
     def _retouch_post(self, out, skin_soft, p, key):
         iod = self.iod
+        # 6b) Frekans ayırma (yalnız cilt, koruma haritasına uyar)
+        out = self._frekans(out, skin_soft, p.get("frekans"))
         # 7) Işık ve renk (tüm görüntü)
         out = self._tone(out, p)
         # 8) Keskinleştirme (Unsharp Mask)
@@ -772,6 +775,34 @@ class Job:
         self.Wr = out
         self._retouch_key = key
         self._fg_cache = None
+
+    def _frekans(self, out, m, fr):
+        """Frekans ayırma: düşük frekansta renk/ton lekelerini eşitler, yüksek frekansta doku miktarını ayarlar.
+        renk, ton: 0..100 (düşük frekans eşitleme) · doku: -100..100 (0 = değişmez) · yaricap: 10..100 (50 = varsayılan)."""
+        if not fr:
+            return out
+        renk = float(fr.get("renk", 0)); ton = float(fr.get("ton", 0)); doku = float(fr.get("doku", 0))
+        if not (renk or ton or doku) or m is None:
+            return out
+        m = np.clip(m, 0, 1).astype(np.float32)
+        sig = max(1.2, self.iod * 0.025 * (float(fr.get("yaricap", 50)) / 50.0))
+        lab = cv2.cvtColor(out.astype(np.float32) / 255.0, cv2.COLOR_BGR2Lab)
+        low = cv2.GaussianBlur(lab, (0, 0), sig)
+        high = lab - low
+        # maskeli normalize büyük bulanıklık: cilt dışı renkler karışmasın
+        wgt = (m > 0.05).astype(np.float32)
+        s2 = sig * 4
+        num = cv2.GaussianBlur(low * wgt[..., None], (0, 0), s2)
+        den = cv2.GaussianBlur(wgt, (0, 0), s2)[..., None]
+        large = num / np.maximum(den, 1e-3)
+        mm = m[..., None]
+        low2 = low.copy()
+        low2[..., 0:1] += (large[..., 0:1] - low[..., 0:1]) * (ton / 100.0) * mm
+        low2[..., 1:3] += (large[..., 1:3] - low[..., 1:3]) * (renk / 100.0) * mm
+        high2 = high.copy()
+        high2[..., 0:1] *= 1.0 + (doku / 100.0) * mm
+        res = cv2.cvtColor(low2 + high2, cv2.COLOR_Lab2BGR)
+        return np.clip(res * 255.0, 0, 255).astype(np.uint8)
 
     def _inpaint(self, img, mask, bbox):
         x0, y0, x1, y1 = bbox

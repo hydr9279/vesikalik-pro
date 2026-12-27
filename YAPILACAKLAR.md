@@ -16,3 +16,9 @@ Açılır/kapanır paneller, Kamera klasörünü kaldırma, üst bar sadeleştir
 
 ## Photoshop köprüsü
 - İPTAL (27.11.2026): Kullanıcı vazgeçti. Eklenti dosyaları silindi.
+
+## 1.5.0 (27.12.2026)
+- Photoshop köprüsü eklendi (eklentisiz, PNG gidiş-dönüş): engine/photoshop.py, Api.ps_*; Windows'ta gerçek Photoshop ile denenmedi.
+- Frekans ayırma paneli (Job._frekans, "frekans" ayarı).
+- Tam test (engine/selftest.py, Ayarlar → Hata kaydı).
+- Sıradaki: arka planda sıradaki fotoğrafı hazırlama; PERF günlüklerine göre hız çalışması; aşırı rötuş eşiklerini doku_kalan verisiyle ayarlama.

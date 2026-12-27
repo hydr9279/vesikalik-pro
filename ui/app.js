@@ -230,6 +230,39 @@ async function rotusUygula(p = {}) {
   if (r.ok) { S.st = r; j.rotuslu = true; durumGuncelle(); }
   return r;
 }
+// ------------------------------------------------------------------ Photoshop köprüsü
+const PS = {t: null, jid: null, kapsam: null, mesgul: false};
+function psBitir(temiz = true) {
+  clearInterval(PS.t); PS.t = null;
+  const bar = $("#psBar"); if (bar) bar.remove();
+  if (temiz && PS.jid) api.ps_birak(PS.jid);
+  PS.jid = null;
+}
+async function psAc(kapsam) {
+  if (PS.t) psBitir();
+  const r = await cagir("ps_ac", S.cur, S.fid, kapsam);
+  if (!r.ok) { bildir("Photoshop açılamadı: " + (r.hata || ""), true); return; }
+  PS.jid = S.cur; PS.kapsam = kapsam;
+  const bar = h(`<div id="psBar" class="bildirim ps-bar" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;max-width:720px">
+    <span><b>Photoshop bağlantısı açık.</b> ${r.aciklayan === "photoshop" ? "" : "Photoshop yolu bulunamadı; dosya varsayılan uygulamayla açıldı (Ayarlar → Genel'den yol verin). "}Photoshop'ta ${kapsam === "rotus" ? "rötuşu yapın" : "şeffaflığı (alfa) düzenleyin"}, <b>Ctrl+S</b> ile kaydedin; program otomatik alır. Görüntü boyutunu değiştirmeyin.${kapsam === "arkaplan" ? " (Yalnızca şeffaflık alınır; renk değişikliği alınmaz.)" : ""}</span>
+    <button class="btn kucuk" id="psGeri">Son uygulamayı geri al</button><button class="btn kucuk ana" id="psBit">Bitir</button></div>`);
+  document.body.append(bar);
+  $("#psBit", bar).onclick = () => psBitir();
+  $("#psGeri", bar).onclick = async () => { const q = await cagir("ps_geri_al", PS.jid, S.fid); if (q.ok && S.cur === PS.jid) { S.st = {...q, gorsel_once: S.st.gorsel_once}; ciz(); bildir("Son Photoshop düzenlemesi geri alındı"); } else if (!q.ok) bildir(q.hata, true); };
+  PS.t = setInterval(async () => {
+    if (PS.mesgul || !PS.jid) return;
+    if (S.cur !== PS.jid) return;          // başka fotoğrafa geçildi: o fotoğrafa dönünce izlemeye devam eder
+    PS.mesgul = true;
+    try {
+      const k = await api.ps_kontrol(PS.jid, S.fid);
+      if (k && k.degisti) {
+        const q = await cagir("ps_al", PS.jid, S.fid);
+        if (q.ok) { S.st = {...q, gorsel_once: S.st.gorsel_once}; if (PS.kapsam === "rotus") isBul(S.cur).rotuslu = true; ciz(); bildir(q.ps_uyari || `Photoshop düzenlemesi uygulandı (değişen alan %${q.ps_degisen})`); }
+        else bildir(q.hata || "Photoshop dosyası alınamadı", true);
+      }
+    } finally { PS.mesgul = false; }
+  }, 1200);
+}
 async function gorunumYenile(mode) {
   S.gorunum = mode;
   if (mode === "sonuc") return;
@@ -969,7 +1002,9 @@ function panelArkaplan(p) {
   lab.onclick = modelLab;
   const mdk = h(`<button class="btn kucuk genis" title="Saç ve kenarı fırçayla elle düzeltin: her dokunuş anında görünür, otomatik işlem yoktur">✎ Manuel dekupe · saç düzenle${st.manuel_var && st.manuel_var[1] ? " ●" : ""}</button>`);
   mdk.onclick = () => manuelAc("dekupe");
-  b1.append(lab, mdk);
+  const psb = h(`<button class="btn kucuk genis" title="Maskeyi Photoshop'ta düzenleyin; Ctrl+S ile kaydedince program otomatik alır">Photoshop ile aç (maske)</button>`);
+  psb.onclick = () => psAc("arkaplan");
+  b1.append(lab, mdk, psb);
   if ((S.modeller || []).some(x => x.key === "vitmatte" && x.var && !x.kapali))
     b1.append(secim("vm", "ViTMatte ile kenar rafine et (ticari değil)", !!m.vitmatte, async v => { const r = await cagir("matte", S.cur, S.fid, {vitmatte: v}, true); if (r.ok) { S.st = r; ciz(); } }, "Saç kenarındaki belirsiz bandı ince ayarlar; yavaştır"));
   b1.append(h(`<div class="not">Kullanılan: <b>${esc(((S.modeller || []).find(x => x.key === st.model) || {}).ad || st.model)}</b> · ${esc(st.donanim)}</div>`));
@@ -1076,7 +1111,9 @@ function panelRotus(p) {
   pr.append(ygK);
   const mrt = h(`<button class="btn genis ana manuel-buyuk" title="Photoshop benzeri klon damgası, yama, iyileştirme, parlama gider ve daha fazlası: her vuruş anında etki eder"><span style="font-size:22px">✎</span><span style="display:flex;flex-direction:column;align-items:flex-start;line-height:1.2"><b style="font-size:15px">Manuel rötuş ekranı</b><small style="font-weight:500;opacity:.85">Photoshop benzeri araçlar${S.st.manuel_var && S.st.manuel_var[0] ? " · düzenleme var ●" : ""}</small></span></button>`);
   mrt.onclick = () => manuelAc("rotus");
-  pr.append(mrt);
+  const psr = h(`<button class="btn genis" style="margin-top:6px;padding:9px 12px" title="Rötuşlu görüntüyü Photoshop'ta açar; Ctrl+S ile kaydedince değişen yerler programa alınır">Photoshop ile aç (rötuş)</button>`);
+  psr.onclick = () => psAc("rotus");
+  pr.append(mrt, psr);
   const ab_ = h(`<button class="btn kucuk genis" style="margin-top:6px" title="Rötuşun çalışacağı alanı fırça veya serbest seçimle düzenleyin">Rötuş alanını düzenle${S.st.alan_sayisi ? ` (${S.st.alan_sayisi})` : ""}</button>`);
   ab_.onclick = hazirlikAc;
   pr.append(ab_);
@@ -1113,6 +1150,18 @@ function panelRotus(p) {
   p.append(gp);
   const ks = r.keskin || {};
   const sk = (k) => async (v) => { const x = await rotusUygula({keskin: {...(S.st.rotus.keskin || {}), [k]: v}}); if (x.ok) { sahneCiz(); panelCiz(); } };
+  const fr = {renk: 0, ton: 0, doku: 0, yaricap: 50, ...(r.frekans || {})};
+  const sf = (k) => async (v) => { const x = await rotusUygula({frekans: {...fr, [k]: v}}); if (x.ok) { sahneCiz(); panelCiz(); } };
+  const gf = bolum("FREKANS AYIRMA (düşük: renk/ton · yüksek: doku)");
+  gf.append(h(`<div class="not">Cildi iki katmana ayırır: <b>düşük frekans</b> (renk ve ton lekeleri) ile <b>yüksek frekans</b> (gözenek, doku). Yalnızca cilt alanında ve koruma haritasına uyarak çalışır.</div>`));
+  gf.append(kaydirici("fr1", "Renk eşitleme (düşük frekans)", fr.renk, 0, 100, 1, "", sf("renk"), "Kızarıklık, sarı/mor leke gibi renk dalgalanmalarını dengeler; doku kalır"));
+  gf.append(kaydirici("fr2", "Ton eşitleme (düşük frekans)", fr.ton, 0, 100, 1, "", sf("ton"), "Aydınlık/koyu yama farklarını dengeler; gözenek kalır"));
+  gf.append(kaydirici("fr3", "Doku miktarı (yüksek frekans)", fr.doku, -100, 100, 1, "", sf("doku"), "0 = değişmez · eksi: pürüzsüz · artı: dokuyu güçlendirir. Çok eksi değer aşırı rötuş uyarısı verir"));
+  gf.append(kaydirici("fr4", "Ayrım yarıçapı", fr.yaricap, 10, 100, 1, "", sf("yaricap"), "Küçük: yalnız ince doku yüksek frekans sayılır · büyük: daha geniş lekeler de eşitlenir"));
+  const gfb = h(`<button class="btn kucuk">Frekans ayarlarını sıfırla</button>`);
+  gfb.onclick = async () => { const x = await rotusUygula({frekans: {renk: 0, ton: 0, doku: 0, yaricap: 50}}); if (x.ok) { sahneCiz(); panelCiz(); } };
+  gf.append(gfb);
+  p.append(gf);
   const gk = bolum("KESKİNLEŞTİRME (Unsharp Mask)");
   gk.append(kaydirici("km", "Miktar", ks.miktar ?? 50, 0, 150, 1, "%", sk("miktar")));
   gk.append(kaydirici("kya", "Yarıçap", ks.yaricap ?? 1.0, 0.3, 5, 0.1, " px", sk("yaricap")));
@@ -1363,6 +1412,12 @@ async function ayarlar(sekme = "genel") {
   if (sekme === "genel") {
     g.append(h(`<div class="alan"><label>Varsayılan kayıt klasörü (boşsa her seferinde sorulur)</label><div class="satir"><input type="text" id="aKl" value="${esc(S.ayar.varsayilan_klasor)}"><button class="btn kucuk" id="aKlS">Seç…</button><button class="btn kucuk" id="aKlT">Temizle</button></div></div>`));
     g.append(secim("hm2", "Hızlı mod", S.ayar.hizli_mod, v => kaydetA({hizli_mod: v})));
+    const psA = await api.ps_ayar();
+    const psK = h(`<div class="alan" style="margin-top:10px"><label>Photoshop yolu (boşsa otomatik aranır)</label><div class="satir"><input type="text" id="psYol" value="${esc(S.ayar.photoshop_yolu || "")}" placeholder="${esc(psA.bulunan || "C:\\Program Files\\Adobe\\Adobe Photoshop …\\Photoshop.exe")}"><button class="btn" id="psSec">Seç…</button><button class="btn" id="psBulB">Otomatik bul</button></div><div class="not" id="psNot">${psA.bulunan ? "Bulunan: " + esc(psA.bulunan) : "Photoshop otomatik bulunamadı; yolu seçin."}</div></div>`);
+    $("#psYol", psK).onchange = e => kaydetA({photoshop_yolu: e.target.value.trim()});
+    $("#psSec", psK).onclick = async () => { const r = await api.ps_yol_sec(); if (r.yol) { $("#psYol", psK).value = r.yol; S.ayar.photoshop_yolu = r.yol; } };
+    $("#psBulB", psK).onclick = async () => { const r = await api.ps_ayar(); if (r.bulunan) { $("#psYol", psK).value = r.bulunan; await kaydetA({photoshop_yolu: r.bulunan}); $("#psNot", psK).textContent = "Bulundu ve kaydedildi."; } else $("#psNot", psK).textContent = "Bulunamadı; Seç… ile gösterin."; };
+    g.append(psK);
     const gd = await api.gpu_durum();
     const gk = h(`<div class="bolum" style="border:1px solid var(--cizgi);border-radius:12px;padding:10px 12px"><h3>EKRAN KARTI</h3><div class="not" id="gpuYazi"></div></div>`);
     const gyaz = (d) => { $("#gpuYazi", gk).innerHTML = `Şu an kullanılan: <b>${esc(d.ad)}</b>. ${d.gpu_acik ? "Ekran kartı açık: uygun kart varsa (NVIDIA CUDA / DirectML) işlemler kartla yapılır." : "Ekran kartı KAPALI: tüm işlemler yalnızca işlemci (CPU) ile yapılır. Daha yavaştır ama sürücü sorunlarından etkilenmez."} Değişiklikte modeller yeniden yüklenir.`; };
@@ -1450,6 +1505,26 @@ async function ayarlar(sekme = "genel") {
     b2.onclick = async () => { const r = await cagir("sorun_bildir"); if (r.ok) bildir("Rapor masaüstüne kaydedildi: " + r.yol.split(/[\\/]/).pop()); };
     g.append(b);
     g.append(h(`<div class="not">Rapor; hata kayıtlarını, ayarları (şifresiz) ve ekran kartı bilgisini içerir. <b>Müşteri fotoğrafı içermez.</b> Oluşan zip dosyasını bana gönderin.</div>`));
+    const tt = h(`<div class="alan" style="margin-top:14px"><label>Tam test (derin kontrol)</label>
+      <div class="not">Modeller, hız ve tüm iş akışı (analiz, arka plan, rötuş, ölçekleme, kayıt) sırayla denenir; sonuç masaüstüne zip olarak yazılır. Bir fotoğraf seçerseniz tüm akış onunla çalışır. <b>Zip'e o fotoğrafın küçük sonuç görüntüleri girer; müşteri fotoğrafı yerine kendi/örnek fotoğrafınızı seçin.</b> Arşive kayıt yapılmaz, yazdırılmaz.</div>
+      <div class="satir"><button class="btn ana" id="ttFoto">Fotoğraf seç ve tam testi başlat</button><button class="btn" id="ttFotosuz">Fotoğrafsız hızlı test</button></div>
+      <div class="not" id="ttDurum" style="margin-top:6px"></div></div>`);
+    const ttBas = async (foto) => {
+      const d = $("#ttDurum", tt); $$("button", tt).forEach(b => b.disabled = true);
+      const r0 = await cagir("tam_test_baslat", foto);
+      if (!r0.ok) { d.textContent = "Başlatılamadı: " + (r0.hata || ""); $$("button", tt).forEach(b => b.disabled = false); return; }
+      const t = setInterval(async () => {
+        const r = await api.tam_test_durum();
+        if (r.aktif) { d.textContent = `Test çalışıyor… %${Math.round((r.yuzde || 0) * 100)} · ${r.mesaj || ""}`; return; }
+        clearInterval(t); $$("button", tt).forEach(b => b.disabled = false);
+        if (r.hata) { d.textContent = "Test durdu: " + r.hata; return; }
+        d.innerHTML = `Tamamlandı. Rapor masaüstüne kaydedildi: <b>${esc((r.yol || "").split(/[\\/]/).pop())}</b> — bu zip dosyasını bana gönderin.<br><pre style="white-space:pre-wrap;max-height:220px;overflow:auto;font-size:11px;margin:6px 0 0">${esc((r.ozet || "").split("\n").slice(0, 28).join("\n"))}</pre><button class="btn" id="ttAc" style="margin-top:6px">Klasörde göster</button>`;
+        $("#ttAc", d).onclick = () => api.tam_test_klasoru_ac();
+      }, 900);
+    };
+    $("#ttFoto", tt).onclick = async () => { const l = await api.pick_files(); if (l && l.length) ttBas(l[0]); };
+    $("#ttFotosuz", tt).onclick = () => ttBas("");
+    g.append(tt);
   }
   modal("Ayarlar", ic);
 }
@@ -1511,9 +1586,10 @@ function hakkinda() {
     <div style="font-weight:700;letter-spacing:.03em">HAYDAR ALTINSABAN yapımıdır · Tüm hakları saklıdır</div>
     <div class="not">HAYAL MEDYA · 0312 264 0 888 &nbsp;·&nbsp; Haydar Altınsaban · 0554 990 49 59</div></div>
     <div class="modal-ic">
-    <h3 style="margin:0;font-size:13px;color:var(--soluk);letter-spacing:.08em">SÜRÜM NOTLARI · 1.4.8</h3>
+    <h3 style="margin:0;font-size:13px;color:var(--soluk);letter-spacing:.08em">SÜRÜM NOTLARI · 1.5.0</h3>
     <ul class="not" style="margin:0;padding-left:18px;line-height:1.7;color:var(--yazi)">
-      <li><b>Yeni (1.4.8):</b> Rötuş öncesi <b>Hazırlık</b> adımı: program yüzü gösterir, fırça veya serbest seçimle rötuş alanı düzeltilir; tek sürgülü rötuş yoğunluğu (Hafif / Orta / Güçlü); aşırı rötuş uyarısı; performans günlüğü (Ayarlar → Hata kaydı).</li>
+      <li><b>Yeni (1.5.0):</b> <b>Photoshop köprüsü</b> (Arka Plan ve Rötuş sekmelerinde "Photoshop ile aç"; Ctrl+S ile kaydedince değişiklik otomatik alınır); <b>Frekans ayırma</b> paneli (renk/ton eşitleme, doku miktarı); <b>Tam test</b> (Ayarlar → Hata kaydı: tek zip rapor).</li>
+      <li><b>1.4.8:</b> Rötuş öncesi <b>Hazırlık</b> adımı: program yüzü gösterir, fırça veya serbest seçimle rötuş alanı düzeltilir; tek sürgülü rötuş yoğunluğu (Hafif / Orta / Güçlü); aşırı rötuş uyarısı; performans günlüğü (Ayarlar → Hata kaydı).</li>
       <li><b>1.4.7:</b> Listeden fotoğrafa dönünce kaldığı adımdan devam; kadraj kontrolü uyarısı; kenar tamamlama ayarı.</li>
       <li><b>1.4.6:</b> Başlıklar açılır/kapanır; yeni Seç aracı (V); Geri/İleri okları ve bilgi satırı; leke noktaları kırmızı→yeşil, sağ tıkla ayar/silme; Ön ayar kaydet; Kamera klasörü kaldırıldı.</li>
       <li><b>1.4.5:</b> Çubuklar sürüklenirken canlı etki eder (ölçekleme, fon, ışık/renk, omuz, Polaroid/Serbest); İt/çek, Şişir, Küçült fırçaları sürüklerken sonucu canlı gösterir; klon damgasında Alt basılıyken örnek alınacak bölge imleçte görünür; ticari olmayan modeller kapalı başlar; Polaroid dolgusu yumuşatıldı.</li>

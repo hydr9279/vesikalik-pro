@@ -1352,6 +1352,191 @@ class Api:
             return {"yol": p}
         return self._safe(go)
 
+    # ------------------------------------------------------------ Photoshop köprüsü
+    def ps_ayar(self):
+        def go():
+            from . import photoshop
+            y = storage.load_settings().get("photoshop_yolu", "")
+            return {"yol": y, "var": bool(y and os.path.isfile(y)), "bulunan": photoshop.bul()}
+        return self._safe(go)
+
+    def ps_yol_sec(self):
+        def go():
+            if not self._window:
+                return {"yol": ""}
+            import webview
+            r = self._window.create_file_dialog(webview.OPEN_DIALOG, file_types=("Photoshop (Photoshop.exe)", "Program (*.exe)"))
+            yol = (r[0] if isinstance(r, (list, tuple)) and r else r) or ""
+            if yol:
+                storage.update_settings({"photoshop_yolu": yol})
+            return {"yol": yol}
+        return self._safe(go)
+
+    def ps_ac(self, jid, fid, kapsam):
+        """kapsam: 'rotus' (rötuşlu görüntü) | 'arkaplan' (RGBA, saydamlık düzenlenir)."""
+        def go():
+            from . import photoshop
+            j = self._jobs[jid]
+            if kapsam == "rotus":
+                if j.Wr is None:
+                    j.retouch(self._p)
+                img, alfa = j.Wr.copy(), None
+            else:
+                if not j.matted:
+                    j.matte(self._p)
+                img, alfa = j.W.copy(), j.A.copy()
+            yol = os.path.join(photoshop.klasor(), f"{jid}_{kapsam}.png")
+            photoshop.yaz_png(yol, img, alfa)
+            ps = storage.load_settings().get("photoshop_yolu", "") or photoshop.bul()
+            how = photoshop.ac(ps, yol)
+            if not hasattr(self, "_ps"):
+                self._ps = {}
+            st = os.stat(yol)
+            self._ps[jid] = {"kapsam": kapsam, "yol": yol, "mt": st.st_mtime_ns, "boy": st.st_size, "ref": img, "ref_a": alfa, "bekle": 0}
+            log(f"Photoshop köprüsü açıldı: {kapsam} ({how})")
+            return {"aciklayan": how, "dosya": os.path.basename(yol), "w": img.shape[1], "h": img.shape[0]}
+        return self._safe(go)
+
+    def ps_kontrol(self, jid, fid):
+        """Dosya değişti ve yazma bitti mi? (Boyut iki yoklama art arda sabitse bitmiştir.)"""
+        def go():
+            d = (getattr(self, "_ps", {}) or {}).get(jid)
+            if not d:
+                return {"aktif": False}
+            try:
+                st = os.stat(d["yol"])
+            except OSError:
+                return {"aktif": True, "degisti": False}
+            if st.st_mtime_ns == d["mt"] and st.st_size == d["boy"]:
+                d["bekle"] = 0
+                return {"aktif": True, "degisti": False}
+            if st.st_size == d.get("son_boy"):
+                d["bekle"] = d.get("bekle", 0) + 1
+            else:
+                d["bekle"] = 0
+            d["son_boy"] = st.st_size
+            return {"aktif": True, "degisti": d["bekle"] >= 1}
+        return self._safe(go)
+
+    def ps_al(self, jid, fid):
+        """Photoshop'ta kaydedilen dosyadan değişiklikleri alır ve manuel yama olarak birleştirir."""
+        def go():
+            from . import photoshop
+            d = self._ps[jid]
+            j = self._jobs[jid]
+            bgr, alfa = photoshop.oku_png(d["yol"])
+            ref = d["ref"]
+            _cp = lambda x: None if x is None else x.copy()
+
+            def _geri_kaydet():
+                j.__dict__.setdefault("_ps_geri", []).append((_cp(j.manuel_rgb), _cp(j.manuel_m), _cp(j.manuel_A), _cp(j.manuel_Am)))
+                del j._ps_geri[:-5]
+            if bgr.shape[:2] != ref.shape[:2]:
+                raise ValueError("Görüntü boyutu değişmiş. Photoshop'ta tuvali veya görüntü boyutunu değiştirmeden kaydedin.")
+            if d["kapsam"] == "rotus":
+                m, oran = photoshop.rotus_farki(bgr, ref)
+                _geri_kaydet()
+                uyari = ""
+                if oran > 0.6:
+                    uyari = "Görüntünün çoğu değişmiş görünüyor (renk profili dönüşümü olabilir); yine de uygulandı."
+                H, W = j.W.shape[:2]
+                if j.manuel_rgb is None or j.manuel_rgb.shape[:2] != (H, W):
+                    j.manuel_rgb = np.zeros((H, W, 3), np.uint8)
+                    j.manuel_m = np.zeros((H, W), bool)
+                j.manuel_rgb[m] = bgr[m]
+                j.manuel_m |= m
+                j.retouch_params["manuel"] = int(j.retouch_params.get("manuel", 0)) + 1
+                j.retouch(self._p)
+            else:
+                if alfa is None:
+                    raise ValueError("Dosyada şeffaflık (alfa) kanalı yok. Arka plan katmanını silmeden, RGBA PNG olarak kaydedin.")
+                m, oran = photoshop.alfa_farki(alfa, d["ref_a"])
+                _geri_kaydet()
+                uyari = ""
+                if j.manuel_A is None or j.manuel_A.shape != j.A.shape:
+                    j.manuel_A = j.A.copy()
+                    j.manuel_Am = np.zeros(j.A.shape, bool)
+                j.manuel_A = np.where(m, alfa, j.manuel_A).astype(np.float32)
+                j.manuel_Am = j.manuel_Am | m
+                j.rebuild_alpha()
+            st = os.stat(d["yol"])
+            d.update(mt=st.st_mtime_ns, boy=st.st_size, ref=bgr, bekle=0, son_boy=None)
+            if d["kapsam"] != "rotus":
+                d["ref_a"] = alfa
+            log(f"Photoshop düzenlemesi alındı: {d['kapsam']} · değişen piksel %{oran * 100:.2f}")
+            out = self._state(j, fid)
+            out["ps_degisen"] = round(oran * 100, 2)
+            out["ps_uyari"] = uyari
+            return out
+        return self._safe(go)
+
+    def ps_geri_al(self, jid, fid):
+        def go():
+            j = self._jobs[jid]
+            g = getattr(j, "_ps_geri", [])
+            if not g:
+                raise ValueError("Geri alınacak Photoshop düzenlemesi yok.")
+            j.manuel_rgb, j.manuel_m, j.manuel_A, j.manuel_Am = g.pop()
+            j.retouch_params["manuel"] = int(j.retouch_params.get("manuel", 0)) + 1
+            j._retouch_key = None
+            j.retouch(self._p)
+            j.rebuild_alpha()
+            d = (getattr(self, "_ps", {}) or {}).get(jid)
+            if d and d["kapsam"] == "rotus" and j.Wr is not None:
+                d["ref"] = j.Wr.copy()      # dosya bundan sonra yeniden dışa aktarılmadıkça fark yeniden hesaplanır
+            return self._state(j, fid)
+        return self._safe(go)
+
+    def ps_birak(self, jid):
+        def go():
+            d = (getattr(self, "_ps", {}) or {}).pop(jid, None)
+            if d:
+                try:
+                    os.remove(d["yol"])
+                except OSError:
+                    pass
+            return {}
+        return self._safe(go)
+
+    # ------------------------------------------------------------ tam test
+    def tam_test_baslat(self, foto=""):
+        def go():
+            if getattr(self, "_tt", None) and self._tt.get("aktif"):
+                return {"zaten": True}
+            desk = os.path.join(os.path.expanduser("~"), "Desktop")
+            if not os.path.isdir(desk):
+                desk = os.path.expanduser("~")
+            self._tt = {"aktif": True, "yuzde": 0.0, "mesaj": "Başlıyor", "yol": "", "ozet": "", "hata": ""}
+
+            def ilr(p, m):
+                self._tt.update(yuzde=float(p), mesaj=m)
+
+            def is_():
+                try:
+                    from . import selftest
+                    yol, ozet = selftest.calistir(self, foto, ilr, desk)
+                    self._tt.update(yol=yol, ozet=ozet)
+                except Exception as e:
+                    log_exc("Tam test çöktü")
+                    self._tt.update(hata=f"{type(e).__name__}: {e}")
+                finally:
+                    self._tt["aktif"] = False
+            threading.Thread(target=is_, daemon=True).start()
+            return {"basladi": True}
+        return self._safe(go)
+
+    def tam_test_durum(self):
+        return dict(getattr(self, "_tt", None) or {"aktif": False}, ok=True)
+
+    def tam_test_klasoru_ac(self):
+        yol = (getattr(self, "_tt", None) or {}).get("yol")
+        if yol and os.path.isfile(yol):
+            try:
+                subprocess.Popen(["explorer", "/select,", yol])
+            except Exception:
+                self.open_folder(os.path.dirname(yol))
+        return {"ok": True}
+
     def open_logs(self):
         return self.open_folder(log_dir())
 
@@ -1374,4 +1559,4 @@ def _save_online(photo, path, max_kb=240, px=600):
 
 from . import perf as _perf  # noqa: E402
 _perf.uygula(Api, ("analyze", "matte", "retouch", "spot_toplu", "rotus_firca", "klon_firca", "sekil_firca", "manuel_ac",
-                   "manuel_uygula_rotus", "manuel_uygula_dekupe", "edit", "alan_islem", "save", "view", "durum_al"))
+                   "manuel_uygula_rotus", "manuel_uygula_dekupe", "edit", "alan_islem", "ps_ac", "ps_al", "save", "view", "durum_al"))
