@@ -116,6 +116,7 @@ function altCiz() {
   ileri.textContent = son ? "Sıradaki fotoğraf" : `İleri: ${ADIMLAR[S.adim + 1]}`;
   ileri.disabled = son ? !S.isler.some(x => x.id !== S.cur && !x.kaydedildi) : !S.cur;
   ileri.onclick = son ? siradaki : () => adimaGit(S.adim + 1);
+  if (S.adim === 2 && S.hazirlik) { ileri.textContent = S.hzIlk ? "Rötuşu başlat" : "Alanı uygula"; ileri.disabled = false; ileri.onclick = hazirlikBitir; }
   $("#donanim").textContent = "Donanım: " + (S.st?.donanim || "—");
   const j = S.cur && isBul(S.cur);
   $("#dosyaBilgi").textContent = j ? `${j.ad} · ${S.fmt[S.fid].ad}` : "";
@@ -142,6 +143,7 @@ function kayitAl() {   // fotoğrafın ekrandaki yerini sakla: listeden dönünc
 }
 async function isSec(id) {
   kayitAl();
+  S.hazirlik = false;
   const j = isBul(id);
   if (j && j.analizli && j.kayit && S.cur !== null) {
     const k = j.kayit;
@@ -149,6 +151,7 @@ async function isSec(id) {
     const r = await cagir("durum_al", id, S.fid);
     if (r.ok) {
       S.st = r; S.adim = k.adim; durumGuncelle();
+      if (S.adim === 2 && !j.rotuslu && !S.ayar.hizli_mod) { await adimaGit(2); return; }   // rötuş henüz yapılmadıysa Hazırlık'a dön
       if (S.adim === 1 || S.adim === 3) await gorunumYenile("sonuc");
       ciz();
       if (S.adim === 4) await sayfaHazirla();
@@ -187,11 +190,32 @@ async function adimaGit(i) {
   if (i > 0 && !S.cur) return;
   S.ana = false;
   if (i >= 1 && !isBul(S.cur).maskeli) { if (!(await maskeHazirla())) return; }
+  S.hazirlik = false;
+  if (i === 2 && !isBul(S.cur).rotuslu && !S.ayar.hizli_mod) {   // rötuştan önce Hazırlık: çalışma alanını kontrol et
+    const r = await cagir("alan_durum", S.cur, S.fid);
+    if (r.ok) { S.hz = {...(S.hz || {}), ...r}; S.hazirlik = true; S.hzIlk = true; S.adim = 2; ciz(); return; }
+  }
   if (i >= 2 && !isBul(S.cur).rotuslu) await rotusUygula();
   S.adim = i;
   if (i === 1 || i === 3) await gorunumYenile("sonuc");
   if (i === 4) { ciz(); return sayfaHazirla(); }
   ciz();
+}
+async function hazirlikBitir() {
+  if (mesgul) return;
+  S.hazirlik = false;
+  const r = await rotusUygula();
+  if (!r.ok) { S.hazirlik = true; }
+  ciz();
+}
+async function hazirlikAc() {   // rötuş yapıldıktan sonra alanı yeniden düzenle
+  const r = await cagir("alan_durum", S.cur, S.fid);
+  if (r.ok) { S.hz = {...(S.hz || {}), ...r}; S.hazirlik = true; S.hzIlk = false; ciz(); }
+}
+async function hzYap(ad, ...a) {
+  const r = await cagir(ad, S.cur, S.fid, ...a);
+  if (r.ok) { S.hz = {...(S.hz || {}), ...r}; sahneCiz(); panelCiz(); }
+  return r;
 }
 async function maskeHazirla(force = false) {
   const j = isBul(S.cur);
@@ -318,6 +342,7 @@ function tuvalCiz(sh, tur) {
   const ana = h(`<img alt="Önizleme">`);
   let src = S.st.gorsel;
   if (tur === "arkaplan" && S.gorunum !== "sonuc" && S.st.gorsel_alt) src = S.st.gorsel_alt;
+  if (tur === "rotus" && S.hazirlik && S.hz && S.hz.gorsel) src = S.hz.gorsel;
   ana.src = src;
   ic.append(ana);
   const kat = h(`<div class="ust-katman"></div>`);
@@ -357,10 +382,97 @@ function tuvalCiz(sh, tur) {
   const norm = (e) => { const r = ic.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
 
   if (tur === "arkaplan") arkaplanTuval(sh, alan, ic, kat, norm);
-  if (tur === "rotus") rotusTuval(sh, alan, ic, kat, norm, ana);
+  if (tur === "rotus") (S.hazirlik ? hazirlikTuval(sh, alan, ic, kat, norm, ana) : rotusTuval(sh, alan, ic, kat, norm, ana));
   if (tur === "olcek") olcekTuval(sh, alan, ic, kat, norm);
 }
 let bosluk = false;
+
+// ------------------------------------------------------------------ rötuş Hazırlık (çalışma alanı)
+function hazirlikTuval(sh, alan, ic, kat, norm, ana) {
+  const svgNS = "http://www.w3.org/2000/svg";
+  const IK = {
+    ef: '<svg viewBox="0 0 24 24"><path d="M14 4l6 6-9 9H5v-6z"/><path d="M19 17v4M17 19h4"/></svg>',
+    cf: '<svg viewBox="0 0 24 24"><path d="M14 4l6 6-9 9H5v-6z"/><path d="M17 19h4"/></svg>',
+    es: '<svg viewBox="0 0 24 24"><path d="M5 8l7-4 7 5-2 9-9 2z" stroke-dasharray="3 2"/><path d="M19 3v4M17 5h4"/></svg>',
+    cs: '<svg viewBox="0 0 24 24"><path d="M5 8l7-4 7 5-2 9-9 2z" stroke-dasharray="3 2"/><path d="M17 5h4"/></svg>',
+    ky: '<svg viewBox="0 0 24 24"><path d="M8 11V5a1.5 1.5 0 013 0v5m0 0V4a1.5 1.5 0 013 0v6m0 0V6a1.5 1.5 0 013 0v8c0 4-2.5 7-6 7s-5-2-6.5-5L4 13a1.5 1.5 0 012.5-1.5L8 13"/></svg>'};
+  const T = S.hzArac || "cikar-f";
+  const hz = S.hz || {};
+  const D = (k, ik, ad, ip) => `<button class="arac-d ${T === k ? "secili" : ""}" data-a="${k}" title="${esc(ad + " — " + ip)}"><span>${ik}</span><small>${ad}</small></button>`;
+  const ar = h(`<div class="dikey-arac">
+    ${D("ekle-f", "🖌", "Alan +", "Boyadığınız yer rötuş alanına katılır (örneğin boyun, kulak)")}
+    ${D("cikar-f", "🧽", "Alan −", "Boyadığınız yerde rötuş yapılmaz (kaş, kirpik, sakal, bıyık)")}
+    <i></i>
+    ${D("ekle-s", "⬚", "Seçim +", "Fareyle çevreleyin, bırakınca seçilen yer rötuş alanına katılır")}
+    ${D("cikar-s", "⬚", "Seçim −", "Fareyle çevreleyin, bırakınca seçilen yerde rötuş yapılmaz")}
+    <i></i>
+    ${D("kaydir", "✋", "Kaydır", "Fotoğrafı sürükleyerek yerini değiştirir (Boşluk)")}
+    <i></i>
+    <button class="arac-d" id="hzGeri" title="Son alan işlemini geri al (Ctrl+Z)" ${hz.alan_sayisi ? "" : "disabled"}><span>↶</span><small>Geri al</small></button>
+  </div>`);
+  $$(".arac-d[data-a]", ar).forEach(b => { b.onclick = () => { S.hzArac = b.dataset.a; S.arac = b.dataset.a === "kaydir" ? "kaydir" : ""; sahneCiz(); }; });
+  $("#hzGeri", ar).onclick = () => hzYap("alan_geri");
+  sh.append(ar);
+  const brush = T.endsWith("-f");
+  const ab = h(`<div class="araclar alt-y">${brush ? `<label>Fırça boyutu <input type="range" min="6" max="160" value="${S.firca}" id="hzFb"> <b>${S.firca}</b></label>` : `<span class="not" style="margin:0">Fareyle bölgeyi <b>çevreleyin</b>, bırakınca seçim uygulanır</span>`}<label>Kenar yumuşatma <input type="range" min="0" max="100" value="${hz.alan_yumusak ?? 40}" id="hzYu"> <b>${hz.alan_yumusak ?? 40}</b></label></div>`);
+  if ($("#hzFb", ab)) $("#hzFb", ab).oninput = (e) => { S.firca = +e.target.value; $("b", e.target.parentNode).textContent = S.firca; };
+  $("#hzYu", ab).onchange = (e) => hzYap("alan_ayar", null, +e.target.value);
+  $("#hzYu", ab).oninput = (e) => { $("b", e.target.parentNode).textContent = e.target.value; };
+  sh.append(ab);
+  sh.append(h(`<div class="efsane"><span><b style="color:#5fd66a">Yeşil</b>: rötuş yapılacak alan · <b style="color:#ffc83a">Sarı</b>: korunan ince detaylar · Tekerlek: yakınlaştır</span></div>`));
+  // çizim
+  const im = h(`<div class="firca-imlec" style="display:none"></div>`); alan.append(im);
+  let cizim = null;
+  alan.addEventListener("mousemove", (e) => {
+    if (brush && T !== "kaydir") {
+      const r = alan.getBoundingClientRect(), d = S.firca;
+      Object.assign(im.style, {display: "block", width: d + "px", height: d + "px", left: (e.clientX - r.left - d / 2) + "px", top: (e.clientY - r.top - d / 2) + "px"});
+    } else im.style.display = "none";
+    if (cizim) { const q = norm(e); cizim.pts.push(q); cizim.path.setAttribute("d", cizim.path.getAttribute("d") + ` L${q[0] * 1000} ${q[1] * 1000}`); }
+  });
+  alan.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || bosluk || T === "kaydir") return;
+    const [x, y] = norm(e); if (x < 0 || y < 0 || x > 1 || y > 1) return;
+    const cikar = T.startsWith("cikar");
+    const svg = document.createElementNS(svgNS, "svg"); svg.setAttribute("viewBox", "0 0 1000 1000"); svg.setAttribute("preserveAspectRatio", "none");
+    Object.assign(svg.style, {position: "absolute", inset: 0, width: "100%", height: "100%", overflow: "visible", pointerEvents: "none"});
+    const path = document.createElementNS(svgNS, "path"); path.setAttribute("d", `M${x * 1000} ${y * 1000}`);
+    const rr = ic.getBoundingClientRect();
+    path.setAttribute("stroke", cikar ? "rgba(255,122,122,.75)" : "rgba(61,214,140,.75)"); path.setAttribute("fill", brush ? "none" : (cikar ? "rgba(255,122,122,.18)" : "rgba(61,214,140,.18)"));
+    path.setAttribute("stroke-width", brush ? S.firca / rr.width * 1000 : 3); path.setAttribute("stroke-linecap", "round"); path.setAttribute("stroke-linejoin", "round");
+    if (!brush) path.setAttribute("stroke-dasharray", "10 6");
+    svg.append(path); kat.append(svg);
+    cizim = {pts: [[x, y]], path, w: rr.width, cikar};
+  });
+  alan.addEventListener("mouseup", async () => {
+    if (!cizim) return;
+    const c = cizim; cizim = null;
+    let pts = c.pts;
+    if (pts.length > 400) pts = pts.filter((_, i) => i % Math.ceil(pts.length / 400) === 0 || i === pts.length - 1);
+    const mod = c.cikar ? "cikar" : "ekle";
+    if (brush) await hzYap("alan_islem", {t: "firca", mod, pts, r: S.firca / 2 / c.w, hard: 0.6});
+    else if (pts.length >= 3) await hzYap("alan_islem", {t: "poly", mod, pts});
+    else sahneCiz();
+  });
+}
+function panelHazirlik(p) {
+  const hz = S.hz || {};
+  const b = bolum("HAZIRLIK · RÖTUŞ ALANI");
+  b.append(h(`<div class="not">${S.hzIlk ? "Rötuş başlamadan önce kontrol edin: program yüzü <b>yeşil</b> gösterir. Yanlış yer varsa fırça veya seçimle düzeltin." : "Rötuşun çalışacağı alanı düzenleyin, bitince <b>Alanı uygula</b>."}</div>`));
+  b.append(h(`<div class="not"><b style="color:#5fd66a">Yeşil</b>: rötuş yapılacak alan<br><b style="color:#ffc83a">Sarı</b>: otomatik korunan yerler (kaş, kirpik, dudak, sakal…)</div>`));
+  const sec = h(`<div class="alan"><label for="hzTb">Başlangıç alanı</label><select id="hzTb"><option value="yuz">Algılanan yüz ve cilt</option><option value="bos">Boş (yalnızca çizdiğim yerler)</option></select></div>`);
+  $("#hzTb", sec).value = hz.alan_taban || "yuz";
+  $("#hzTb", sec).onchange = (e) => hzYap("alan_ayar", e.target.value);
+  b.append(sec);
+  b.append(h(`<div class="not">${hz.alan_sayisi || 0} düzeltme yapıldı</div>`));
+  const tm = h(`<button class="btn kucuk genis" ${hz.alan_sayisi ? "" : "disabled"}>Düzeltmeleri temizle</button>`);
+  tm.onclick = () => hzYap("alan_ayar", "yuz", null, true);
+  b.append(tm);
+  const go = h(`<button class="btn genis ana" style="margin-top:10px">${S.hzIlk ? "Rötuşu başlat" : "Alanı uygula"}</button>`);
+  go.onclick = hazirlikBitir;
+  b.append(go);
+  p.append(b);
+}
 
 function arkaplanTuval(sh, alan, ic, kat, norm) {
   const IK = {
@@ -746,7 +858,7 @@ function kaydirici(ad, etiket, deger, min, max, adim, birim, degisti, bilgi = ""
   return e;
 }
 // Açılır/kapanır bölüm (Camera Raw gibi). Durum hatırlanır; varsayılan: yalnızca iş başındaki bölümler açık.
-const ACIK_VARSAYILAN = new Set(["BİLGİLER", "YAPAY ZEKA MODELİ", "KONTROL EDİLMESİ GEREKENLER", "LEKE VE SİVİLCE · LaMa", "STANDART", "İNCE AYAR", "UYGUNLUK RAPORU", "KAĞIT", "KAYIT", "YAZICI", "ONAY", "HIZLI ÖN KONTROL", "KADRAJ KONTROLÜ", "OTOMATİK", "FON"]);
+const ACIK_VARSAYILAN = new Set(["HAZIRLIK · RÖTUŞ ALANI", "BİLGİLER", "YAPAY ZEKA MODELİ", "KONTROL EDİLMESİ GEREKENLER", "LEKE VE SİVİLCE · LaMa", "STANDART", "İNCE AYAR", "UYGUNLUK RAPORU", "KAĞIT", "KAYIT", "YAZICI", "ONAY", "HIZLI ÖN KONTROL", "KADRAJ KONTROLÜ", "OTOMATİK", "FON"]);
 function panelDurum(ad, yeni) {
   let m = {};
   try { m = JSON.parse(localStorage.getItem("hm_paneller") || "{}"); } catch (e) {}
@@ -942,13 +1054,32 @@ function fonPaneli(f) {
   return b;
 }
 
+const YOGUNLUK = {
+  hafif: {ad: "Hafif", ip: "Doğala yakın: az yumuşatma, doku korunur", d: {leke: 40, yumusatma: 12, doku: 80, parlama: 25, gozalti: 8}},
+  orta: {ad: "Orta", ip: "Varsayılan, çoğu fotoğraf için", d: {leke: 55, yumusatma: 25, doku: 70, parlama: 40, gozalti: 15}},
+  guclu: {ad: "Güçlü", ip: "Belirgin yumuşatma (vesikalık için)", d: {leke: 70, yumusatma: 45, doku: 60, parlama: 55, gozalti: 25}},
+};
+function yogunlukDurum(r) {
+  for (const [k, v] of Object.entries(YOGUNLUK)) if (Object.entries(v.d).every(([a, b]) => r[a] === b)) return k;
+  return "ozel";
+}
 function panelRotus(p) {
+  if (S.hazirlik) return panelHazirlik(p);
   const r = S.st.rotus, f = S.fmt[S.fid];
   const set = (k) => async (v) => { const x = await rotusUygula({[k]: v}); delete TON[k]; if (x.ok) { S.st.gorsel_once = S.st.gorsel_once; sahneCiz(); panelCiz(); } };
   const pr = h(`<section class="bolum"></section>`);
+  const as_ = S.st.asiri;
+  if (as_ && as_.durum !== "ok") pr.append(h(`<div class="uyari-kutu ${as_.durum === "bad" ? "kotu" : ""}"><b>${as_.durum === "bad" ? "Rötuş çok fazla" : "Rötuş belirgin"}</b>${esc(as_.metin)}</div>`));
+  const yg = yogunlukDurum(r);
+  const ygK = h(`<div class="alan"><label>Rötuş yoğunluğu</label><div class="seg" id="yog">${Object.entries(YOGUNLUK).map(([k, v]) => `<button data-y="${k}" class="${yg === k ? "secili" : ""}" title="${esc(v.ip)}">${v.ad}</button>`).join("")}</div>${yg === "ozel" ? `<div class="not" style="margin-top:4px">Özel ayar kullanılıyor (aşağıdaki sürgüler değiştirilmiş)</div>` : ""}</div>`);
+  $$("#yog button", ygK).forEach(b => b.onclick = async () => { const x = await rotusUygula({...YOGUNLUK[b.dataset.y].d}); if (x.ok) { sahneCiz(); panelCiz(); } });
+  pr.append(ygK);
   const mrt = h(`<button class="btn genis ana manuel-buyuk" title="Photoshop benzeri klon damgası, yama, iyileştirme, parlama gider ve daha fazlası: her vuruş anında etki eder"><span style="font-size:22px">✎</span><span style="display:flex;flex-direction:column;align-items:flex-start;line-height:1.2"><b style="font-size:15px">Manuel rötuş ekranı</b><small style="font-weight:500;opacity:.85">Photoshop benzeri araçlar${S.st.manuel_var && S.st.manuel_var[0] ? " · düzenleme var ●" : ""}</small></span></button>`);
   mrt.onclick = () => manuelAc("rotus");
   pr.append(mrt);
+  const ab_ = h(`<button class="btn kucuk genis" style="margin-top:6px" title="Rötuşun çalışacağı alanı fırça veya serbest seçimle düzenleyin">Rötuş alanını düzenle${S.st.alan_sayisi ? ` (${S.st.alan_sayisi})` : ""}</button>`);
+  ab_.onclick = hazirlikAc;
+  pr.append(ab_);
   p.append(pr);
   const l = bolum("LEKE VE SİVİLCE · LaMa");
   l.append(kaydirici("le", "Hassasiyet (0 = kapalı)", r.leke, 0, 100, 1, "", set("leke")));
@@ -1312,6 +1443,7 @@ async function ayarlar(sekme = "genel") {
     g.append(b);
   } else {
     g.append(h(`<div class="not">Bir sorun olursa program günlük hata kaydı tutar. Klasörü açıp ilgili günün dosyasını gönderin; sorunun nedeni hızla bulunur.</div>`));
+    g.append(h(`<div class="not">Adım süreleri ve bilgisayar bilgisi bu kayda <b>PERF</b> satırlarıyla yazılır (fotoğraf içermez). Yavaşlık için bu klasördeki en son kayıt dosyasını gönderin.</div>`));
     const b = h(`<div class="satir"><button class="btn">Hata kayıtları klasörünü aç</button><button class="btn ana">Sorun bildir (rapor oluştur)</button></div>`);
     const [b1, b2] = $$("button", b);
     b1.onclick = () => api.open_logs();
@@ -1379,9 +1511,10 @@ function hakkinda() {
     <div style="font-weight:700;letter-spacing:.03em">HAYDAR ALTINSABAN yapımıdır · Tüm hakları saklıdır</div>
     <div class="not">HAYAL MEDYA · 0312 264 0 888 &nbsp;·&nbsp; Haydar Altınsaban · 0554 990 49 59</div></div>
     <div class="modal-ic">
-    <h3 style="margin:0;font-size:13px;color:var(--soluk);letter-spacing:.08em">SÜRÜM NOTLARI · 1.4.7</h3>
+    <h3 style="margin:0;font-size:13px;color:var(--soluk);letter-spacing:.08em">SÜRÜM NOTLARI · 1.4.8</h3>
     <ul class="not" style="margin:0;padding-left:18px;line-height:1.7;color:var(--yazi)">
-      <li><b>Yeni (1.4.7):</b> Listeden fotoğrafa dönünce kaldığı adımdan devam; kadraj kontrolü uyarısı; kenar tamamlama ayarı.</li>
+      <li><b>Yeni (1.4.8):</b> Rötuş öncesi <b>Hazırlık</b> adımı: program yüzü gösterir, fırça veya serbest seçimle rötuş alanı düzeltilir; tek sürgülü rötuş yoğunluğu (Hafif / Orta / Güçlü); aşırı rötuş uyarısı; performans günlüğü (Ayarlar → Hata kaydı).</li>
+      <li><b>1.4.7:</b> Listeden fotoğrafa dönünce kaldığı adımdan devam; kadraj kontrolü uyarısı; kenar tamamlama ayarı.</li>
       <li><b>1.4.6:</b> Başlıklar açılır/kapanır; yeni Seç aracı (V); Geri/İleri okları ve bilgi satırı; leke noktaları kırmızı→yeşil, sağ tıkla ayar/silme; Ön ayar kaydet; Kamera klasörü kaldırıldı.</li>
       <li><b>1.4.5:</b> Çubuklar sürüklenirken canlı etki eder (ölçekleme, fon, ışık/renk, omuz, Polaroid/Serbest); İt/çek, Şişir, Küçült fırçaları sürüklerken sonucu canlı gösterir; klon damgasında Alt basılıyken örnek alınacak bölge imleçte görünür; ticari olmayan modeller kapalı başlar; Polaroid dolgusu yumuşatıldı.</li>
       <li><b>Düzeltme (1.4.4):</b> İlk açılışta "yanıt vermiyor" sorunu için kalıcı pencere profili; yükleme ekranı arayüz yüklenene kadar açık kalır.</li>
@@ -1472,9 +1605,10 @@ document.addEventListener("keydown", (e) => {
   if (k === "F3") { e.preventDefault(); arsiv(); }
   if (k === "Escape") kapat();
   if (e.ctrlKey && k.toLowerCase() === "o") { e.preventDefault(); dosyaEkle(); }
-  if (e.ctrlKey && k.toLowerCase() === "z") { e.preventDefault(); (S.adim === 1 || S.adim === 2) && S.gecmisYap ? S.gecmisYap("genel_geri_al") : geriAl(); }
+  if (e.ctrlKey && k.toLowerCase() === "z") { e.preventDefault(); S.adim === 2 && S.hazirlik ? hzYap("alan_geri") : (S.adim === 1 || S.adim === 2) && S.gecmisYap ? S.gecmisYap("genel_geri_al") : geriAl(); }
   if (e.ctrlKey && k.toLowerCase() === "y") { e.preventDefault(); S.gecmisYap && S.gecmisYap("genel_ileri_al"); }
   if (mesgul || !$("#modal").classList.contains("gizli")) return;
+  if (k === "Enter" && S.adim === 2 && S.hazirlik) { hazirlikBitir(); return; }
   if (k === "Enter" && S.adim < 4) adimaGit(S.adim + 1);
   if (S.adim === 1) {
     const m = {v: "isaret", a: "sam+", s: "sam-", b: "firca+", e: "firca-", h: "kaydir"}[k.toLowerCase()];
@@ -1482,7 +1616,7 @@ document.addEventListener("keydown", (e) => {
     if (k === "[") { S.firca = Math.max(6, S.firca - 6); } if (k === "]") { S.firca = Math.min(160, S.firca + 6); }
     if (k.toLowerCase() === "m") { gorunumYenile(S.gorunum === "maske" ? "sonuc" : "maske").then(sahneCiz); }
   }
-  if (S.adim === 2) {
+  if (S.adim === 2 && !S.hazirlik) {
     const kk = k.toLowerCase();
     const m = {v: "o", l: "l", g: "g", p: "p", c: "k", s: "n", t: "t", m: "m", b: "b", z: "z"}[kk];
     if (m) { S.rArac = (S.rArac === m && m !== "k") ? "k" : m; sahneCiz(); }

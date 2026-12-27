@@ -32,6 +32,11 @@ class Api:
         self._prog = {"aktif": False, "yuzde": 0, "mesaj": "", "basla": 0}
         self._plock = threading.Lock()
         try:
+            from . import perf as _pf
+            _pf.sistem_bilgisi()
+        except Exception:
+            pass
+        try:
             import engine.job as _J
             _m = storage.load_settings().get("kenar_modu", "uzat")
             _J.KENAR_MODU = _m if _m in ("uzat", "doldur", "yumusat") else "uzat"
@@ -81,6 +86,9 @@ class Api:
             base = j.Wr if j.Wr is not None else j.W
             ov = j.protect_overlay(base)
             img = cv2.warpAffine(ov, M, (Wc, Hc), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+        elif mode == "alan" and j.analyzed:
+            ov = j.alan_overlay(j.W)
+            img = cv2.warpAffine(ov, M, (Wc, Hc), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
         elif mode == "once" or not j.matted:
             img = cv2.warpAffine(j.W, M, (Wc, Hc), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
         else:
@@ -96,7 +104,7 @@ class Api:
         return float(p[0] / W), float(p[1] / H), s
 
     # ---------------------------------------------------------- genel geri / ileri geçmişi
-    _GECMIS_ANAHTAR = ("spots", "geri_al", "klon", "fircalar", "koruma_fircalar")
+    _GECMIS_ANAHTAR = ("spots", "geri_al", "klon", "fircalar", "koruma_fircalar", "alan")
 
     def _anlik(self, j, kapsam):
         import copy
@@ -203,11 +211,16 @@ class Api:
         out["donanim"] = models.provider_info()["name"]
         out["model"] = getattr(j, "matte_model", "")
         out["matte"] = {k: v for k, v in j.matte_params.items()}
-        out["rotus"] = {k: v for k, v in j.retouch_params.items() if k not in ("spots", "geri_al", "fircalar", "koruma_fircalar", "klon", "manuel")}
+        out["rotus"] = {k: v for k, v in j.retouch_params.items() if k not in ("spots", "geri_al", "fircalar", "koruma_fircalar", "klon", "manuel", "alan")}
+        out["alan_sayisi"] = len(j.retouch_params.get("alan") or [])
         out["oto"] = getattr(j, "oto_durum", None)
         out["gecmis"] = self._gecmis_ozet(j)
         out["manuel_var"] = [j.manuel_m is not None, j.manuel_Am is not None]
         out["klon_sayisi"] = len(j.retouch_params.get("klon") or [])
+        try:
+            out["asiri"] = j.asiri_rotus()
+        except Exception:
+            out["asiri"] = None
         out["sekil_sayisi"] = len(j.shape_ops)
         out["omuz"] = j.omuz
         try:
@@ -663,7 +676,7 @@ class Api:
         def go():
             j = self._jobs[jid]
             p = dict(params)
-            for k in ("spots", "geri_al", "fircalar", "koruma_fircalar", "klon", "pro_ornekler", "manuel"):
+            for k in ("spots", "geri_al", "fircalar", "koruma_fircalar", "klon", "pro_ornekler", "manuel", "alan", "alan_taban", "alan_yumusak"):
                 p.pop(k, None)
             if "pro" in p:
                 p["pro"] = {**(p["pro"] or {}), "ornekler": (j.retouch_params.get("pro") or {}).get("ornekler", [])}
@@ -711,6 +724,55 @@ class Api:
             j.retouch(self._p)
             return self._state(j, fid)
         return self._safe(go)
+
+    def alan_islem(self, jid, fid, e):
+        """Çalışma alanı: e = {t:'firca'|'poly', mod:'ekle'|'cikar', pts (önizleme 0..1), r (önizleme genişliğine oran), hard}.
+        Rötuş henüz başlamadıysa yalnızca alan görünümü yenilenir."""
+        def go():
+            j = self._jobs[jid]
+            pts = []
+            for px, py in e["pts"]:
+                x, y, s = self._to_work(j, fid, px, py)
+                pts.append((x, y))
+            op = {"t": e.get("t", "firca"), "mod": "cikar" if e.get("mod") == "cikar" else "ekle", "pts": pts}
+            if op["t"] != "poly":
+                M, (Wc, Hc), ppm, s = j.transform(self._fmt(fid), EDIT_MULT)
+                op["r"] = e["r"] * Wc / s / j.W.shape[1]
+                op["hard"] = float(e.get("hard", 0.5)); op["val"] = 1.0
+            self._gecmis_yaz(j, "rotus", "Çalışma alanı")
+            j.retouch_params.setdefault("alan", []).append(op)
+            return self._alan_durum(j, fid)
+        return self._safe(go)
+
+    def alan_ayar(self, jid, fid, taban=None, yumusak=None, temizle=False):
+        def go():
+            j = self._jobs[jid]
+            if temizle:
+                self._gecmis_yaz(j, "rotus", "Çalışma alanını temizle")
+                j.retouch_params["alan"] = []
+            if taban in ("yuz", "bos"):
+                j.retouch_params["alan_taban"] = taban
+            if yumusak is not None:
+                j.retouch_params["alan_yumusak"] = int(yumusak)
+            return self._alan_durum(j, fid)
+        return self._safe(go)
+
+    def alan_geri(self, jid, fid):
+        def go():
+            j = self._jobs[jid]
+            ops = j.retouch_params.get("alan") or []
+            if ops:
+                ops.pop()
+            return self._alan_durum(j, fid)
+        return self._safe(go)
+
+    def _alan_durum(self, j, fid):
+        """Hazırlık ekranı: rötuş çalıştırılmaz, yalnızca alan görünümü ve ayarlar döner."""
+        return {"gorsel": self._view(j, fid, "alan"), "alan_sayisi": len(j.retouch_params.get("alan") or []),
+                "alan_taban": j.retouch_params.get("alan_taban", "yuz"), "alan_yumusak": j.retouch_params.get("alan_yumusak", 40)}
+
+    def alan_durum(self, jid, fid):
+        return self._safe(lambda: self._alan_durum(self._jobs[jid], fid))
 
     def klon_firca(self, jid, fid, e):
         """Klon damgası. e: {pts, src:[x,y], r, hard, val} — önizleme koordinatları (0..1)."""
@@ -966,7 +1028,9 @@ class Api:
                                 "geom": j.geom, "bg": j.bg, "matte": {k: v for k, v in j.matte_params.items()},
                                 "rotus": {k: v for k, v in j.retouch_params.items() if k not in ("spots", "geri_al", "fircalar", "koruma_fircalar")}})
             storage.learn_log({**{k: v for k, v in j.retouch_params.items() if k not in ("spots", "geri_al", "fircalar", "koruma_fircalar", "klon", "stil", "pro")},
-                               "leke_sayisi": len(j.retouch_params.get("spots", [])), "omuz": getattr(j, "omuz", 0.0)})
+                               "leke_sayisi": len(j.retouch_params.get("spots", [])), "omuz": getattr(j, "omuz", 0.0),
+                               "alan_islem": len(j.retouch_params.get("alan") or []),
+                               "doku_kalan": ((j.asiri_rotus() or {}).get("kalan"))})
             storage.bump_archive_no(int(no) if str(no).isdigit() else 0)
             log(f"Kaydedildi: {no} {fmt['ad']} → {folder}")
             return {"dosyalar": paths, "yazdirildi": printed, "sonraki_no": storage.next_archive_no()}
@@ -1306,3 +1370,8 @@ def _save_online(photo, path, max_kb=240, px=600):
         pil.save(path, "JPEG", quality=q, dpi=(300, 300))
         if os.path.getsize(path) <= max_kb * 1024:
             break
+
+
+from . import perf as _perf  # noqa: E402
+_perf.uygula(Api, ("analyze", "matte", "retouch", "spot_toplu", "rotus_firca", "klon_firca", "sekil_firca", "manuel_ac",
+                   "manuel_uygula_rotus", "manuel_uygula_dekupe", "edit", "alan_islem", "save", "view", "durum_al"))

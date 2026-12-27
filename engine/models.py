@@ -150,13 +150,15 @@ def session(key: str):
         # LaMa nicemlenmiş (quantized) bir modeldir: CUDA bu işlemleri desteklemez, doğrudan işlemcide çalıştırılır
         for force_cpu in ((True,) if (_FORCE_CPU or key in _CPU_ONLY) else (False, True)):
             try:
+                import time as _t0
+                _bas = _t0.perf_counter()
                 s = ort.InferenceSession(path, so, providers=_providers(force_cpu))
                 used = s.get_providers()[0]
                 name = {"CUDAExecutionProvider": "NVIDIA CUDA", "DmlExecutionProvider": "DirectML",
                         "CPUExecutionProvider": "İşlemci (CPU)"}.get(used, used)
                 if key in ("birefnet", "isnet", "lama", "parse") or key in MATTE_ORDER:
                     _PROVIDER_INFO.update(name=name)
-                log(f"Model yüklendi: {key} → {name}")
+                log(f"Model yüklendi: {key} → {name} · yükleme {_t0.perf_counter() - _bas:.2f} sn · PERF")
                 _SESSIONS[key] = s
                 return s
             except Exception as e:  # GPU sürücü sorunu vb.
@@ -170,7 +172,10 @@ def has_model(key: str) -> bool:
 
 
 def run(key: str, feeds: dict):
+    import time as _t
+    from . import perf
     s = session(key)
+    t0 = _t.perf_counter()
     try:
         return s.run(None, feeds)
     except Exception as e:
@@ -183,6 +188,8 @@ def run(key: str, feeds: dict):
             s2 = ort.InferenceSession(model_path(MODELS[key]["file"]), so, providers=["CPUExecutionProvider"])
             _SESSIONS[key] = s2
         return s2.run(None, feeds)
+    finally:
+        perf.model_suresi(key, _t.perf_counter() - t0)
 
 
 def best_matte_model(pref: str = "auto") -> str:

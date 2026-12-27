@@ -25,7 +25,8 @@ DEFAULT_RETOUCH = {"leke": 55, "yumusatma": 25, "doku": 70, "parlama": 40, "goza
                    "dis_beyaz": 0, "gozluk": 0, "pozlama": 0, "kontrast": 0, "sicaklik": 0, "oto_beyaz": False, "oto_ofs": [0, 0, 0],
                    "stil": "", "stil_guc": 100, "spots": [], "geri_al": [],
                    "koruma": 85, "guvenli": True, "fircalar": [], "koruma_fircalar": [],
-                   "pro": dict(DEFAULT_PRO), "klon": [], "keskin": dict(DEFAULT_KESKIN)}
+                   "pro": dict(DEFAULT_PRO), "klon": [], "keskin": dict(DEFAULT_KESKIN),
+                   "alan": [], "alan_taban": "yuz", "alan_yumusak": 40}
 DEFAULT_GEOM = {"zoom": 1.0, "dx": 0.0, "dy": 0.0, "rot": 0.0, "duzlestir": True}
 DEFAULT_BG = {"tip": "auto", "renk": "#FFFFFF", "degrade": 1, "merkez_x": 0.5, "merkez_y": 0.38, "yayilma": 0.75,
               "sertlik": 1.3, "ic": None, "dis": None, "fon_aydinlat": 35, "fon_temizle": 60}
@@ -431,6 +432,82 @@ class Job:
             out = np.maximum(out, m)
         return out
 
+
+    def alan_maskesi(self):
+        """Rötuş çalışma alanı. Dönüş: (izin 0..1, ek 0..1) ya da None (kullanıcı alanı değiştirmediyse).
+        izin: rötuşun çalışabileceği yer; ek: algılanan cildin dışına taşan eklenen alan."""
+        p = self.retouch_params
+        ops = p.get("alan") or []
+        taban = p.get("alan_taban", "yuz")
+        if not ops and taban != "bos":
+            return None
+        H, W = self.labels.shape
+        izin = np.ones((H, W), np.float32) if taban != "bos" else np.zeros((H, W), np.float32)
+        ek = np.zeros((H, W), np.float32)
+        for e in ops:
+            if e.get("t") == "poly":
+                m = np.zeros((H, W), np.uint8)
+                pts = np.array([[int(x * W), int(y * H)] for x, y in e["pts"]], np.int32)
+                if len(pts) >= 3:
+                    cv2.fillPoly(m, [pts], 1, cv2.LINE_AA)
+                m = m.astype(np.float32)
+            else:
+                m = np.clip(self._stroke_mask([e]) * 1.6, 0, 1)
+                m = (m > 0.5).astype(np.float32) if e.get("hard", 1.0) >= 0.99 else m
+            if e.get("mod") == "cikar":
+                izin = np.minimum(izin, 1 - m)
+                ek = np.minimum(ek, 1 - m)
+            else:
+                izin = np.maximum(izin, m)
+                ek = np.maximum(ek, m)
+        iod = max(self.iod, 1.0)
+        sg = max(0.5, iod * 0.03 * float(p.get("alan_yumusak", 40)) / 50.0)
+        izin = cv2.GaussianBlur(izin, (0, 0), sg)
+        return np.clip(izin, 0, 1), np.clip(ek, 0, 1)
+
+    def asiri_rotus(self):
+        """Rötuş fazla mı? Ciltte ince doku (yüksek frekans) ne kadar kaldığına bakar.
+        Dönüş: None (rötuş yok) ya da {"kalan": 0..1+, "durum": "ok"|"warn"|"bad", "metin": str}."""
+        if self.Wr is None or self.labels is None or self.W.shape != self.Wr.shape:
+            return None
+        L = self.labels
+        skin = ((L == F.SKIN) | (L == F.NOSE)).astype(np.uint8)
+        skin = cv2.erode(skin, np.ones((5, 5), np.uint8), iterations=max(1, int(self.iod * 0.02))) > 0
+        if skin.sum() < 400:
+            return None
+        sg = max(1.0, self.iod * 0.012)
+        g0 = cv2.cvtColor(self.W, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        g1 = cv2.cvtColor(self.Wr, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        h0 = (g0 - cv2.GaussianBlur(g0, (0, 0), sg))[skin]
+        h1 = (g1 - cv2.GaussianBlur(g1, (0, 0), sg))[skin]
+        s0 = float(h0.std()) + 1e-6
+        kalan = float(h1.std()) / s0
+        if kalan < 0.45:
+            durum, metin = "bad", f"Cilt dokusunun yalnızca %{int(kalan * 100)}'i kaldı: rötuş çok fazla. Biyometrik başvurularda reddedilebilir; yumuşatmayı azaltın."
+        elif kalan < 0.62:
+            durum, metin = "warn", f"Cilt dokusunun %{int(kalan * 100)}'i kaldı: rötuş belirgin. Başvuru türüne göre biraz azaltmayı düşünün."
+        else:
+            durum, metin = "ok", ""
+        return {"kalan": round(kalan, 3), "durum": durum, "metin": metin}
+
+    def alan_overlay(self, img):
+        """Hazırlık görünümü: rötuşun çalışacağı alan yeşil, korunan ince detaylar sarı."""
+        L = self.labels
+        iyi = ((L == F.SKIN) | (L == F.NOSE)).astype(np.float32)
+        am = self.alan_maskesi()
+        if am is None:
+            a = cv2.GaussianBlur(iyi, (0, 0), max(1.0, self.iod * 0.01))
+        else:
+            izin, ek = am
+            a = np.clip(np.maximum(iyi, ek) * izin, 0, 1)
+        out = img.astype(np.float32)
+        yesil = np.array([80, 210, 90], np.float32)
+        out = out * (1 - 0.45 * a[..., None]) + yesil * 0.45 * a[..., None]
+        pr = self._protect(self.W)
+        sari = np.array([40, 200, 255], np.float32)
+        out = out * (1 - 0.35 * pr[..., None]) + sari * 0.35 * pr[..., None]
+        return np.clip(out, 0, 255).astype(np.uint8)
+
     def _auto_skin_samples(self):
         """Ten örneği seçilmediyse yüz noktalarından otomatik örnek: yanaklar ve alın (piksel)."""
         L = self.labels
@@ -511,6 +588,10 @@ class Job:
         L = self.labels
         iod = self.iod
         skin = ((L == F.SKIN) | (L == F.NOSE)).astype(np.uint8)
+        alan = self.alan_maskesi()        # kullanıcı çalışma alanı (None: algılanan yüz)
+        if alan is not None:
+            izin_a, ek_a = alan
+            skin = (((skin > 0) | (ek_a > 0.5)) & (izin_a > 0.5)).astype(np.uint8)
         skin_core = cv2.erode(skin, np.ones((5, 5), np.uint8), iterations=max(1, int(iod * 0.02)))
         prot = self._protect(self.W)
         skin_core = (skin_core * (prot < 0.25)).astype(np.uint8)
@@ -602,6 +683,8 @@ class Job:
 
         f = img.astype(np.float32)
         skin_soft = cv2.GaussianBlur(skin.astype(np.float32), (0, 0), max(1.5, iod * 0.02)) * (1 - prot)
+        if alan is not None:
+            skin_soft = skin_soft * izin_a
         yum = min(p["yumusatma"], 70) if p.get("guvenli", True) else p["yumusatma"]
         doku = max(p["doku"], 45) if p.get("guvenli", True) else p["doku"]
         # 3) Yumuşatma (doku korunarak)
@@ -643,6 +726,8 @@ class Job:
             hsv = cv2.cvtColor(u8, cv2.COLOR_BGR2HSV).astype(np.float32)
             m = np.isin(L, mask_cls) & (hsv[..., 1] < smax) & (hsv[..., 2] > vmin)
             m = cv2.GaussianBlur(m.astype(np.float32), (0, 0), 1.2)
+            if alan is not None:
+                m = m * izin_a
             k = amount / 100.0
             hsv[..., 1] *= 1 - 0.5 * k * m
             hsv[..., 2] = np.minimum(255, hsv[..., 2] * (1 + 0.12 * k * m))
@@ -658,6 +743,8 @@ class Job:
             sm = skin_sample_mask(u8, smp, iod, tol=float(pro.get("tolerans", 24))) if smp else skin_soft
             wide = cv2.GaussianBlur(cv2.dilate(skin, np.ones((5, 5), np.uint8), iterations=max(1, int(iod * 0.03))).astype(np.float32), (0, 0), max(1.5, iod * 0.02))
             msk = np.minimum(sm, wide) * (1 - prot) * (float(pro.get("yayilma", 100)) / 100.0)
+            if alan is not None:
+                msk = msk * izin_a
             f = portrait_smooth(u8, msk, iod, pro).astype(np.float32)
         # 6c) Klon damgası
         if p.get("klon"):
