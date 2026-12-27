@@ -45,6 +45,12 @@ jobs:
         run: |
           choco install innosetup -y --no-progress
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVaryant=${{ matrix.varyant }}" kurulum/vesikalik_pro.iss
+      - name: Guncelleme paketi (Inno Setup)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist/VesikalikPro/_internal/ui")) { throw "ui klasoru _internal altinda bulunamadi" }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVaryant=${{ matrix.varyant }}" kurulum/guncelleme.iss
       - uses: actions/upload-artifact@v6
         with:
           name: HayalMedya_VesikalikPro_${{ matrix.varyant }}
