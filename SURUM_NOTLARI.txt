@@ -2,6 +2,9 @@
 HAYDAR ALTINSABAN yapımıdır · Tüm hakları saklıdır
 HAYAL MEDYA · 0312 264 0 888 · Haydar Altınsaban · 0554 990 49 59
 
+SÜRÜM 1.5.2
+- Sıradaki fotoğrafı arka planda hazırlama: birden çok fotoğraf eklendiğinde, siz bir fotoğrafla çalışırken sıradakinin yüz analizi ve arka plan ayrımı arkada yapılır; sıraya geçince hazır bulursunuz. Aynı anda yalnızca bir fotoğraf hazırlanır, siz ağır bir işlem yaparken (rötuş, kayıt vb.) hazırlık bekler. Bellek (RAM) 12 GB altındaysa veya boş bellek azsa kendiliğinden devreye girmez. Ayarlar → Genel'den açılıp kapatılır (varsayılan: açık). Fotoğraf listesinde durum görünür.
+
 SÜRÜM 1.5.1
 - Photoshop köprüsü yeniden tasarlandı: yalnızca Rötuş ekranında, alt barda kırmızı "Photoshop ile aç" düğmesi (yanında sabit bilgilendirme yazısı). Rötuş ve seçili arka plan birleşmiş BİTMİŞ görüntü tek PNG olarak Photoshop'ta açılır. Photoshop'ta Ctrl+S yapınca program görüntüyü olduğu gibi alır; rötuş, arka plan veya başka hiçbir efekt yeniden uygulanmaz ve program Ölçekleme adımına geçer.
 - Photoshop sonucu kullanılırken Rötuş ve Arka Plan panelleri bilgi verir; alt bardaki "Photoshop sonucunu kaldır" ile otomatik görüntüye dönülür.

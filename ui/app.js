@@ -173,11 +173,51 @@ async function isSec(id) {
   ciz();
   await analiz();
 }
+// ------------------------------------------------------------------ sıradaki fotoğrafı arka planda hazırla
+const ONH = {t: null, bekle: 0};
+async function siradakiHazirla() {
+  try {
+    if (S.ayar.arka_hazirlik === false || Date.now() < ONH.bekle) return;
+    const i = S.isler.findIndex(x => x.id === S.cur);
+    if (i < 0) return;
+    const sira = S.isler.slice(i + 1).concat(S.isler.slice(0, i));
+    if (sira.some(x => x.onh === "calisiyor")) return;
+    const aday = sira.find(x => !x.analizli && !x.kaydedildi && !x.onh);
+    if (!aday) return;
+    const r = await api.on_hazirla(aday.id, S.fid, S.ayar.model || "auto");
+    if (r && r.ok && r.basladi) {
+      aday.onh = "calisiyor"; aday.not = "Arka planda hazırlanıyor…"; siraCiz(); onhIzle();
+    } else if (r && r.neden === "bellek") ONH.bekle = Date.now() + 60000;
+    else if (r && r.neden === "meşgul") ONH.bekle = Date.now() + 5000;
+  } catch (e) { /* hazırlık isteğe bağlıdır; hata sessizce geçilir */ }
+}
+function onhIzle() {
+  if (ONH.t) return;
+  ONH.t = setInterval(async () => {
+    try {
+      const r = await api.on_hazir_durum();
+      let calisan = false, yeni = false;
+      for (const j of S.isler) {
+        const d = r.durum && r.durum[j.id];
+        if (!d) continue;
+        if (d === "calisiyor") calisan = true;
+        else if (j.onh === "calisiyor") {
+          j.onh = d;
+          if (d === "hazir") { if (!j.analizli) j.not = "Hazır (arka planda hazırlandı)"; yeni = true; }
+          else { j.not = "Bekliyor"; }
+          siraCiz();
+        }
+      }
+      if (!calisan) { clearInterval(ONH.t); ONH.t = null; if (yeni) siradakiHazirla(); }
+    } catch (e) { clearInterval(ONH.t); ONH.t = null; }
+  }, 2500);
+}
 async function analiz() {
   const j = isBul(S.cur);
   const r = await cagir("analyze", S.cur, S.fid);
   if (!r.ok) { j.durum = "kotu"; j.not = "Yüz bulunamadı"; ciz(); return; }
   S.st = r; j.analizli = true; j.orijinal = r.orijinal;
+  siradakiHazirla();
   if (!S.bilgi.no || S.bilgi._oto) { S.bilgi.no = String(r.arsiv_no); S.bilgi._oto = true; }
   durumGuncelle();
   ciz();
@@ -233,6 +273,7 @@ async function maskeHazirla(force = false) {
   const r = await cagir("matte", S.cur, S.fid, {model: S.ayar.model || "auto"}, force);
   if (!r.ok) return false;
   S.st = r; j.maskeli = true; durumGuncelle();
+  siradakiHazirla();
   return true;
 }
 async function rotusUygula(p = {}) {
@@ -1426,6 +1467,7 @@ async function ayarlar(sekme = "genel") {
   if (sekme === "genel") {
     g.append(h(`<div class="alan"><label>Varsayılan kayıt klasörü (boşsa her seferinde sorulur)</label><div class="satir"><input type="text" id="aKl" value="${esc(S.ayar.varsayilan_klasor)}"><button class="btn kucuk" id="aKlS">Seç…</button><button class="btn kucuk" id="aKlT">Temizle</button></div></div>`));
     g.append(secim("hm2", "Hızlı mod", S.ayar.hizli_mod, v => kaydetA({hizli_mod: v})));
+    g.append(secim("ah", "Sıradaki fotoğrafı arka planda hazırla", S.ayar.arka_hazirlik !== false, v => kaydetA({arka_hazirlik: v}), "Çoklu fotoğrafta, siz bir fotoğrafla çalışırken sıradakinin yüz analizi ve arka plan ayrımı arkada yapılır. Bellek (RAM) 12 GB altındaysa veya boş bellek azsa kendiliğinden devreye girmez."));
     g.append(secim("rh", "Tam hassasiyetli cilt yumuşatma (daha yavaş)", !!S.ayar.rotus_hassas, v => kaydetA({rotus_hassas: v}), "Kapalıyken rötuş daha hızlıdır; görüntü farkı gözle fark edilmez. Açıkken yumuşatma tam çözünürlükte yapılır."));
     const psA = await api.ps_ayar();
     const psK = h(`<div class="alan" style="margin-top:10px"><label>Photoshop yolu (boşsa otomatik aranır)</label><div class="satir"><input type="text" id="psYol" value="${esc(S.ayar.photoshop_yolu || "")}" placeholder="${esc(psA.bulunan || "C:\\Program Files\\Adobe\\Adobe Photoshop …\\Photoshop.exe")}"><button class="btn" id="psSec">Seç…</button><button class="btn" id="psBulB">Otomatik bul</button></div><div class="not" id="psNot">${psA.bulunan ? "Bulunan: " + esc(psA.bulunan) : "Photoshop otomatik bulunamadı; yolu seçin."}</div></div>`);
@@ -1601,9 +1643,10 @@ function hakkinda() {
     <div style="font-weight:700;letter-spacing:.03em">HAYDAR ALTINSABAN yapımıdır · Tüm hakları saklıdır</div>
     <div class="not">HAYAL MEDYA · 0312 264 0 888 &nbsp;·&nbsp; Haydar Altınsaban · 0554 990 49 59</div></div>
     <div class="modal-ic">
-    <h3 style="margin:0;font-size:13px;color:var(--soluk);letter-spacing:.08em">SÜRÜM NOTLARI · 1.5.1</h3>
+    <h3 style="margin:0;font-size:13px;color:var(--soluk);letter-spacing:.08em">SÜRÜM NOTLARI · 1.5.2</h3>
     <ul class="not" style="margin:0;padding-left:18px;line-height:1.7;color:var(--yazi)">
-      <li><b>Yeni (1.5.1):</b> Photoshop köprüsü yenilendi: yalnızca <b>Rötuş</b> ekranında, alt barda kırmızı "Photoshop ile aç" düğmesi. Rötuş ve seçili arka plan birleşmiş bitmiş görüntü PNG olarak açılır; <b>Ctrl+S</b> sonrası program görüntüyü olduğu gibi alır (hiçbir efekt uygulanmaz) ve Ölçekleme'ye geçer. Arka Plan ekranındaki Photoshop düğmesi kaldırıldı. Rötuş, kalite değişmeden hızlandırıldı (özellikle ekran kartsız bilgisayarlarda).</li>
+      <li><b>Yeni (1.5.2):</b> Çoklu fotoğrafta <b>sıradaki fotoğraf arka planda hazırlanır</b> (yüz analizi ve arka plan ayrımı; Ayarlar → Genel'den açılıp kapatılır).</li>
+      <li><b>1.5.1:</b> Photoshop köprüsü yenilendi: yalnızca <b>Rötuş</b> ekranında, alt barda kırmızı "Photoshop ile aç" düğmesi. Rötuş ve seçili arka plan birleşmiş bitmiş görüntü PNG olarak açılır; <b>Ctrl+S</b> sonrası program görüntüyü olduğu gibi alır (hiçbir efekt uygulanmaz) ve Ölçekleme'ye geçer. Arka Plan ekranındaki Photoshop düğmesi kaldırıldı. Rötuş, kalite değişmeden hızlandırıldı (özellikle ekran kartsız bilgisayarlarda).</li>
       <li><b>1.5.0:</b> <b>Photoshop köprüsü</b> (Arka Plan ve Rötuş sekmelerinde "Photoshop ile aç"; Ctrl+S ile kaydedince değişiklik otomatik alınır); <b>Frekans ayırma</b> paneli (renk/ton eşitleme, doku miktarı); <b>Tam test</b> (Ayarlar → Hata kaydı: tek zip rapor).</li>
       <li><b>1.4.8:</b> Rötuş öncesi <b>Hazırlık</b> adımı: program yüzü gösterir, fırça veya serbest seçimle rötuş alanı düzeltilir; tek sürgülü rötuş yoğunluğu (Hafif / Orta / Güçlü); aşırı rötuş uyarısı; performans günlüğü (Ayarlar → Hata kaydı).</li>
       <li><b>1.4.7:</b> Listeden fotoğrafa dönünce kaldığı adımdan devam; kadraj kontrolü uyarısı; kenar tamamlama ayarı.</li>

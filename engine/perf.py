@@ -12,6 +12,39 @@ _tl = threading.local()
 _bilgi_yazildi = False
 
 
+AGIR = 0                      # şu an çalışan, kullanıcının başlattığı ağır işlem sayısı (arka plan hazırlığı bunları bekler)
+_agir_kilit = threading.Lock()
+
+
+def sessiz() -> bool:
+    return bool(getattr(_tl, "sessiz", False))
+
+
+def sessiz_yap(v: bool = True) -> None:
+    _tl.sessiz = v
+
+
+def bos_ram_gb() -> float:
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class MS(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong), ("ullTotalPhys", ctypes.c_ulonglong),
+                            ("ullAvailPhys", ctypes.c_ulonglong), ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong), ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            m = MS(); m.dwLength = ctypes.sizeof(MS)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            return m.ullAvailPhys / 2 ** 30
+        with open("/proc/meminfo") as f:
+            for l in f:
+                if l.startswith("MemAvailable"):
+                    return int(l.split()[1]) / 2 ** 20
+    except Exception:
+        pass
+    return 0.0
+
+
 def model_suresi(key: str, sn: float) -> None:
     """models.run her çıkarımda çağırır: o anda çalışan adımın model sürelerine eklenir."""
     d = getattr(_tl, "modeller", None)
@@ -64,11 +97,19 @@ def olc(ad: str, esik: float = 0.25):
     def dekor(fn):
         @functools.wraps(fn)
         def sar(*a, **k):
+            global AGIR
             _tl.modeller = {}
             t0 = time.perf_counter()
+            sayac = not sessiz()
+            if sayac:
+                with _agir_kilit:
+                    AGIR += 1
             try:
                 return fn(*a, **k)
             finally:
+                if sayac:
+                    with _agir_kilit:
+                        AGIR -= 1
                 sn = time.perf_counter() - t0
                 d = getattr(_tl, "modeller", None) or {}
                 _tl.modeller = None

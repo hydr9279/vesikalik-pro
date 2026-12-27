@@ -46,6 +46,9 @@ class Api:
 
     # ---------------------------------------------------------- yardımcılar
     def _p(self, pct, msg):
+        from . import perf as _pf
+        if _pf.sessiz():          # arka plan hazırlığı ilerleme çubuğunu oynatmaz
+            return
         with self._plock:
             if not self._prog["aktif"]:
                 self._prog.update(aktif=True, basla=time.time())
@@ -351,12 +354,20 @@ class Api:
         self._jobs.pop(jid, None)
         return {"ok": True}
 
+    @staticmethod
+    def _jk(j):
+        k = getattr(j, "_islem_kilidi", None)
+        if k is None:
+            k = j._islem_kilidi = threading.RLock()
+        return k
+
     def analyze(self, jid, fid):
         def go():
             j = self._jobs[jid]
-            if not j.analyzed:
-                j.analyze(self._p)
-                j.bg = dict(DEFAULT_BG)
+            with self._jk(j):
+                if not j.analyzed:
+                    j.analyze(self._p)
+                    j.bg = dict(DEFAULT_BG)
             # ön kontrol için hızlı maske
             st = self._state(j, fid, "once")
             st["orijinal"] = to_b64(j.orig, 1400)
@@ -378,23 +389,24 @@ class Api:
     def matte(self, jid, fid, params=None, force=False):
         def go():
             j = self._jobs[jid]
-            if params:
-                if (params.get("model") and params["model"] != j.matte_params.get("model")) or \
-                        ("vitmatte" in params and params["vitmatte"] != j.matte_params.get("vitmatte")):
-                    force_ = True
+            with self._jk(j):
+                if params:
+                    if (params.get("model") and params["model"] != j.matte_params.get("model")) or \
+                            ("vitmatte" in params and params["vitmatte"] != j.matte_params.get("vitmatte")):
+                        force_ = True
+                    else:
+                        force_ = force
+                    j.matte_params.update(params)
                 else:
                     force_ = force
-                j.matte_params.update(params)
-            else:
-                force_ = force
-            j.matte(self._p, force=force_)
-            if j.Wr is None:
-                j.retouch_params.update({"leke": 0, "yumusatma": 0, "parlama": 0, "gozalti": 0})
-                j.retouch(self._p)
-                j.retouch_params.update({k: DEFAULT_RETOUCH[k] for k in ("leke", "yumusatma", "parlama", "gozalti")})
-                j._retouch_key = None; j._pre_key = None
-            j.rebuild_alpha()
-            self._p(0.95, "Görüntü hazırlanıyor")
+                j.matte(self._p, force=force_)
+                if j.Wr is None:
+                    j.retouch_params.update({"leke": 0, "yumusatma": 0, "parlama": 0, "gozalti": 0})
+                    j.retouch(self._p)
+                    j.retouch_params.update({k: DEFAULT_RETOUCH[k] for k in ("leke", "yumusatma", "parlama", "gozalti")})
+                    j._retouch_key = None; j._pre_key = None
+                j.rebuild_alpha()
+                self._p(0.95, "Görüntü hazırlanıyor")
             return self._state(j, fid)
         return self._safe(go)
 
@@ -1358,6 +1370,60 @@ class Api:
                 pass
             return {"yol": p}
         return self._safe(go)
+
+    # ------------------------------------------------------------ sıradaki fotoğrafı arka planda hazırlama
+    def on_hazirla(self, jid, fid, model="auto"):
+        """Sıradaki fotoğrafın yüz analizi ve arka plan ayrımını sessizce yapar (ilerleme çubuğuna dokunmaz)."""
+        def go():
+            from . import perf as _pf
+            ayar = storage.load_settings()
+            if not ayar.get("arka_hazirlik", True):
+                return {"basladi": False, "neden": "kapalı"}
+            if _pf._ram_gb() < 11.5 or _pf.bos_ram_gb() < 4.0:
+                return {"basladi": False, "neden": "bellek"}
+            j = self._jobs.get(jid)
+            if j is None:
+                return {"basladi": False, "neden": "yok"}
+            if j.analyzed and j.matted:
+                return {"basladi": False, "neden": "hazır"}
+            t = getattr(self, "_onh", None)
+            if t is not None and t.is_alive():
+                return {"basladi": False, "neden": "meşgul"}
+
+            def bekle(sn=90):
+                t0 = time.time()
+                while _pf.AGIR > 0 and time.time() - t0 < sn:
+                    time.sleep(0.4)
+
+            def is_():
+                _pf.sessiz_yap(True)
+                t0 = time.time()
+                try:
+                    bekle()
+                    r = self.analyze(jid, fid)
+                    if not (isinstance(r, dict) and r.get("ok", True)):
+                        raise RuntimeError(str((r or {}).get("hata", "analiz başarısız")))
+                    bekle()
+                    r = self.matte(jid, fid, {"model": model}, False)
+                    if not (isinstance(r, dict) and r.get("ok", True)):
+                        raise RuntimeError(str((r or {}).get("hata", "maske başarısız")))
+                    self._onh_sonuc[jid] = "hazir"
+                    log(f"Arka plan hazırlığı tamam: {j.name} · {time.time() - t0:.1f} sn")
+                except Exception as e:
+                    self._onh_sonuc[jid] = "hata"
+                    log(f"Arka plan hazırlığı başarısız ({j.name}): {e}", "WARN")
+                finally:
+                    _pf.sessiz_yap(False)
+            if not hasattr(self, "_onh_sonuc"):
+                self._onh_sonuc = {}
+            self._onh_sonuc[jid] = "calisiyor"
+            self._onh = threading.Thread(target=is_, daemon=True)
+            self._onh.start()
+            return {"basladi": True}
+        return self._safe(go)
+
+    def on_hazir_durum(self):
+        return {"ok": True, "durum": dict(getattr(self, "_onh_sonuc", {}) or {})}
 
     # ------------------------------------------------------------ Photoshop köprüsü
     def ps_ayar(self):
