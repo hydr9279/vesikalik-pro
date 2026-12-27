@@ -18,5 +18,5 @@ if not exist %ISCC% (
 )
 %ISCC% kurulum\vesikalik_pro.iss
 echo.
-echo Tamam: kurulum\cikti\HayalMedya_VesikalikPro_2027.1_Kurulum.exe
+echo Tamam: kurulum\cikti\HayalMedya_VesikalikPro_2027.2_Kurulum.exe
 pause

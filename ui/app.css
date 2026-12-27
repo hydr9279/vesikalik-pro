@@ -352,4 +352,4 @@ button.bas{filter:brightness(1.35);transform:scale(.96);transition:transform .08
 .alt-uyari button{margin-left:8px}
 .alt [hidden]{display:none!important}
 
-.alt-bilgi{flex:0 1 auto}
+.alt:has(.alt-uyari:not([hidden])) .alt-bilgi{flex:0 1 auto}

@@ -17,7 +17,7 @@ window.onerror = (m, s, l) => { try { api.log_js_error(`${m} @${l}`); } catch (e
 const ADIMLAR = ["Başlangıç", "Arka Plan", "Rötuş", "Ölçekleme", "Baskı ve Kayıt"];
 const S = {
   init: null, fmt: {}, fid: "bio56", adim: 0, isler: [], cur: null, st: null, gorunum: "sonuc", arac: "sam+",
-  firca: 40, bilgi: {musteri: "", no: "", adet: 4}, ayar: {}, karsilastir: 50, lekeArac: false, sayfa: null, rArac: "k", sGuc: 60, rVal: 70, kHard: 40, kVal: 100, kSrc: null, rGor: "sonuc", seciliLeke: -1, bLeke: {},
+  firca: 40, bilgi: {musteri: "", no: "", adet: 4}, ayar: {}, karsilastir: 50, lekeArac: false, sayfa: null, rArac: "k", sGuc: 60, rVal: 70, kHard: 40, kVal: 100, kSrc: null, rGor: "sonuc", seciliLeke: -1, bLeke: {}, bKoru: {},
 };
 
 // ------------------------------------------------------------------ meşgul / ilerleme
@@ -652,9 +652,14 @@ function rotusTuval(sh, alan, ic, kat, norm, ana) {
   gecmisOk(sh, "rotus");
   if (A === "o") orijinalTut(alan, () => ana);
   if (A === "g" || A === "p") {
-    const ab = h(`<div class="araclar alt-y"><label>Fırça boyutu <input type="range" min="6" max="160" value="${S.firca}" id="rfb"> <b>${S.firca}</b></label>${A === "g" ? `<label>Opaklık <input type="range" min="5" max="100" value="${S.rVal}" id="rfv"> <b>%${S.rVal}</b></label><span class="not" style="margin:0">Fırçayla geçtiğiniz yerde yapılan işlemler bu oranda silinir</span>` : ""}</div>`);
+    const ab = h(`<div class="araclar alt-y"><label>Fırça boyutu <input type="range" min="6" max="160" value="${S.firca}" id="rfb"> <b>${S.firca}</b></label>${A === "p" ? `<span class="not" style="margin:0">Korunacak yerleri <b>boyayın</b> (birden fazla darbe), bitince <b>Uygula</b></span><b id="kSay">${(S.bKoru[S.cur] || []).length} darbe</b><button class="btn kucuk" id="kGeri" ${(S.bKoru[S.cur] || []).length ? "" : "disabled"} title="Son darbeyi kaldır">↶ Son darbeyi sil</button><button class="btn kucuk" id="kTemiz" ${(S.bKoru[S.cur] || []).length ? "" : "disabled"} title="Bekleyen tüm darbeleri kaldır">Temizle</button><button class="btn kucuk ana" id="kUygula" ${(S.bKoru[S.cur] || []).length ? "" : "disabled"}>Uygula</button>` : ""}${A === "g" ? `<label>Opaklık <input type="range" min="5" max="100" value="${S.rVal}" id="rfv"> <b>%${S.rVal}</b></label><span class="not" style="margin:0">Fırçayla geçtiğiniz yerde yapılan işlemler bu oranda silinir</span>` : ""}</div>`);
     $("#rfb", ab).oninput = (e) => { S.firca = +e.target.value; $("b", e.target.parentNode).textContent = S.firca; };
     if ($("#rfv", ab)) $("#rfv", ab).oninput = (e) => { S.rVal = +e.target.value; $("b", e.target.parentNode).textContent = "%" + S.rVal; };
+    if (A === "p") {
+      $("#kGeri", ab).onclick = () => { S.bKoru[S.cur].pop(); sahneCiz(); };
+      $("#kTemiz", ab).onclick = () => { S.bKoru[S.cur] = []; sahneCiz(); };
+      $("#kUygula", ab).onclick = async () => { const st = S.bKoru[S.cur] || []; if (!st.length) return; const r = await cagir("rotus_firca_toplu", S.cur, S.fid, {strokes: st, val: 1, hard: 0.4}); if (r.ok) { S.bKoru[S.cur] = []; S.st = {...r, gorsel_once: S.st.gorsel_once, gorsel_koruma: null}; sahneCiz(); panelCiz(); } };
+    }
     sh.append(ab);
   }
   if (A === "l") {
@@ -663,6 +668,18 @@ function rotusTuval(sh, alan, ic, kat, norm, ana) {
     $("#lTemiz", ab).onclick = () => { S.bLeke[S.cur] = []; sahneCiz(); };
     $("#lUygula", ab).onclick = async () => { const pts = S.bLeke[S.cur] || []; if (!pts.length) return; const r = await cagir("spot_toplu", S.cur, S.fid, pts); if (r.ok) { S.bLeke[S.cur] = []; S.st = {...r, gorsel_once: S.st.gorsel_once, gorsel_koruma: null}; sahneCiz(); panelCiz(); } };
     sh.append(ab);
+  }
+  if (A === "p" && (S.bKoru[S.cur] || []).length) {
+    const svgNS2 = "http://www.w3.org/2000/svg", sv = document.createElementNS(svgNS2, "svg");
+    sv.setAttribute("viewBox", "0 0 1000 1000"); sv.setAttribute("preserveAspectRatio", "none");
+    Object.assign(sv.style, {position: "absolute", inset: 0, width: "100%", height: "100%", overflow: "visible", pointerEvents: "none"});
+    S.bKoru[S.cur].forEach(st => {
+      const pa = document.createElementNS(svgNS2, "path");
+      pa.setAttribute("d", "M" + st.pts.map(([x, y]) => `${x * 1000} ${y * 1000}`).join(" L"));
+      pa.setAttribute("stroke", "rgba(61,214,140,.55)"); pa.setAttribute("stroke-width", st.r * 2000); pa.setAttribute("fill", "none");
+      pa.setAttribute("stroke-linecap", "round"); pa.setAttribute("stroke-linejoin", "round"); sv.append(pa);
+    });
+    kat.append(sv);
   }
   S.lekeVar = S.lekeVar || {r: 0.012, y: 0};
   (S.bLeke[S.cur] || []).forEach(([x, y, r, yu], i) => {
@@ -780,6 +797,10 @@ function rotusTuval(sh, alan, ic, kat, norm, ana) {
         const r = await cagir("klon_firca", S.cur, S.fid, {pts: c.pts, src: k0, r: S.firca / 2 / c.w, val: S.kVal / 100, hard: S.kHard / 100});
         if (r.ok) guncelle(r);
         return;
+      }
+      if (A === "p") {   // koruma: darbe sıraya alınır, Uygula'ya basınca hepsi birlikte işlenir
+        (S.bKoru[S.cur] = S.bKoru[S.cur] || []).push({pts: c.pts, r: S.firca / 2 / c.w});
+        sahneCiz(); return;
       }
       const r = await cagir("rotus_firca", S.cur, S.fid, {pts: c.pts, r: S.firca / 2 / c.w, val: A === "g" ? S.rVal / 100 : 1, tur: A === "g" ? "geri" : "koru", hard: 0.4});
       if (r.ok) guncelle(r);
@@ -1643,9 +1664,10 @@ function hakkinda() {
     <div style="font-weight:700;letter-spacing:.03em">HAYDAR ALTINSABAN yapımıdır · Tüm hakları saklıdır</div>
     <div class="not">HAYAL MEDYA · 0312 264 0 888 &nbsp;·&nbsp; Haydar Altınsaban · 0554 990 49 59</div></div>
     <div class="modal-ic">
-    <h3 style="margin:0;font-size:13px;color:var(--soluk);letter-spacing:.08em">SÜRÜM NOTLARI · 2027.1</h3>
+    <h3 style="margin:0;font-size:13px;color:var(--soluk);letter-spacing:.08em">SÜRÜM NOTLARI · 2027.2</h3>
     <ul class="not" style="margin:0;padding-left:18px;line-height:1.7;color:var(--yazi)">
-      <li><b>Yeni (2027.1):</b> Çoklu fotoğrafta <b>sıradaki fotoğraf arka planda hazırlanır</b> (yüz analizi ve arka plan ayrımı; Ayarlar → Genel'den açılıp kapatılır).</li>
+      <li><b>Yeni (2027.2):</b> Rötuş → <b>Koruma fırçası</b> artık toplu çalışır: birden fazla yeri boyayın, <b>Uygula</b>'ya basınca hepsi birlikte işlenir (her darbede beklemez). Alt çubuktaki Geri / İleri düğmeleri tüm sayfalarda yeniden sağa alındı.</li>
+      <li><b>2027.1:</b> Çoklu fotoğrafta <b>sıradaki fotoğraf arka planda hazırlanır</b> (yüz analizi ve arka plan ayrımı; Ayarlar → Genel'den açılıp kapatılır).</li>
       <li><b>1.5.1:</b> Photoshop köprüsü yenilendi: yalnızca <b>Rötuş</b> ekranında, alt barda kırmızı "Photoshop ile aç" düğmesi. Rötuş ve seçili arka plan birleşmiş bitmiş görüntü PNG olarak açılır; <b>Ctrl+S</b> sonrası program görüntüyü olduğu gibi alır (hiçbir efekt uygulanmaz) ve Ölçekleme'ye geçer. Arka Plan ekranındaki Photoshop düğmesi kaldırıldı. Rötuş, kalite değişmeden hızlandırıldı (özellikle ekran kartsız bilgisayarlarda).</li>
       <li><b>1.5.0:</b> <b>Photoshop köprüsü</b> (Arka Plan ve Rötuş sekmelerinde "Photoshop ile aç"; Ctrl+S ile kaydedince değişiklik otomatik alınır); <b>Frekans ayırma</b> paneli (renk/ton eşitleme, doku miktarı); <b>Tam test</b> (Ayarlar → Hata kaydı: tek zip rapor).</li>
       <li><b>1.4.8:</b> Rötuş öncesi <b>Hazırlık</b> adımı: program yüzü gösterir, fırça veya serbest seçimle rötuş alanı düzeltilir; tek sürgülü rötuş yoğunluğu (Hafif / Orta / Güçlü); aşırı rötuş uyarısı; performans günlüğü (Ayarlar → Hata kaydı).</li>

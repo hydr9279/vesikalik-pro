@@ -739,6 +739,25 @@ class Api:
             return self._state(j, fid)
         return self._safe(go)
 
+    def rotus_firca_toplu(self, jid, fid, e):
+        """Koruma fırçası (toplu): e = {strokes:[{pts, r}], val, hard}. Tüm darbeler tek seferde eklenir, rötuş bir kez çalışır."""
+        def go():
+            j = self._jobs[jid]
+            M, (Wc, Hc), ppm, s = j.transform(self._fmt(fid), EDIT_MULT)
+            self._gecmis_yaz(j, "rotus", f"Koruma fırçası ({len(e['strokes'])} darbe)")
+            for st in e["strokes"]:
+                pts = []
+                for px, py in st["pts"]:
+                    x, y, _s = self._to_work(j, fid, px, py)
+                    pts.append((x, y))
+                r = st["r"] * Wc / s / j.W.shape[1]
+                j.retouch_params.setdefault("koruma_fircalar", []).append(
+                    {"pts": pts, "r": r, "val": float(e.get("val", 1.0)), "hard": float(e.get("hard", 0.4))})
+            self._p(0.4, "Koruma alanı uygulanıyor")
+            j.retouch(self._p)
+            return self._state(j, fid)
+        return self._safe(go)
+
     def alan_islem(self, jid, fid, e):
         """Çalışma alanı: e = {t:'firca'|'poly', mod:'ekle'|'cikar', pts (önizleme 0..1), r (önizleme genişliğine oran), hard}.
         Rötuş henüz başlamadıysa yalnızca alan görünümü yenilenir."""
@@ -1589,5 +1608,5 @@ def _save_online(photo, path, max_kb=240, px=600):
 
 
 from . import perf as _perf  # noqa: E402
-_perf.uygula(Api, ("analyze", "matte", "retouch", "spot_toplu", "rotus_firca", "klon_firca", "sekil_firca", "manuel_ac",
+_perf.uygula(Api, ("analyze", "matte", "retouch", "spot_toplu", "rotus_firca", "rotus_firca_toplu", "klon_firca", "sekil_firca", "manuel_ac",
                    "manuel_uygula_rotus", "manuel_uygula_dekupe", "edit", "alan_islem", "ps_ac", "ps_al", "save", "view", "durum_al"))

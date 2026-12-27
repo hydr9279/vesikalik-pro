@@ -2,6 +2,10 @@
 HAYDAR ALTINSABAN yapımıdır · Tüm hakları saklıdır
 HAYAL MEDYA · 0312 264 0 888 · Haydar Altınsaban · 0554 990 49 59
 
+SÜRÜM 2027.2
+- Koruma fırçası toplu çalışır: birden fazla yeri boyayıp Uygula'ya basınca hepsi tek seferde işlenir (her fırça darbesinde işlem yapılmaz). Son darbeyi sil ve Temizle düğmeleri eklendi.
+- Alt çubukta Geri / İleri düğmeleri Photoshop sayfası dışındaki tüm sayfalarda eski yerine (sağa) alındı.
+
 SÜRÜM 2027.1
 - Sıradaki fotoğrafı arka planda hazırlama: birden çok fotoğraf eklendiğinde, siz bir fotoğrafla çalışırken sıradakinin yüz analizi ve arka plan ayrımı arkada yapılır; sıraya geçince hazır bulursunuz. Aynı anda yalnızca bir fotoğraf hazırlanır, siz ağır bir işlem yaparken (rötuş, kayıt vb.) hazırlık bekler. Bellek (RAM) 12 GB altındaysa veya boş bellek azsa kendiliğinden devreye girmez. Ayarlar → Genel'den açılıp kapatılır (varsayılan: açık). Fotoğraf listesinde durum görünür.
 
