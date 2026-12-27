@@ -2,6 +2,11 @@
 HAYDAR ALTINSABAN yapımıdır · Tüm hakları saklıdır
 HAYAL MEDYA · 0312 264 0 888 · Haydar Altınsaban · 0554 990 49 59
 
+SÜRÜM 1.5.1
+- Photoshop köprüsü yeniden tasarlandı: yalnızca Rötuş ekranında, alt barda kırmızı "Photoshop ile aç" düğmesi (yanında sabit bilgilendirme yazısı). Rötuş ve seçili arka plan birleşmiş BİTMİŞ görüntü tek PNG olarak Photoshop'ta açılır. Photoshop'ta Ctrl+S yapınca program görüntüyü olduğu gibi alır; rötuş, arka plan veya başka hiçbir efekt yeniden uygulanmaz ve program Ölçekleme adımına geçer.
+- Photoshop sonucu kullanılırken Rötuş ve Arka Plan panelleri bilgi verir; alt bardaki "Photoshop sonucunu kaldır" ile otomatik görüntüye dönülür.
+- Arka Plan ekranındaki Photoshop düğmesi kaldırıldı.
+
 SÜRÜM 1.5.0
 - Photoshop köprüsü: Arka Plan sekmesinde "Photoshop ile aç (maske)", Rötuş sekmesinde "Photoshop ile aç (rötuş)". Görüntü PNG olarak Photoshop'ta açılır; Photoshop'ta düzenleyip Ctrl+S ile kaydedince program değişikliği otomatik alır. Rötuşta Photoshop'ta değişen pikseller manuel yama olarak eklenir; arka planda şeffaflık (alfa) kanalı alınır. Görüntü boyutunu değiştirmeyin. "Son uygulamayı geri al" düğmesi vardır. Photoshop yolu Ayarlar → Genel'den verilir (boşsa otomatik aranır).
 - Frekans ayırma paneli (Rötuş): düşük frekansta renk ve ton eşitleme, yüksek frekansta doku miktarı (eksi: pürüzsüz, artı: doku güçlenir) ve ayrım yarıçapı. Yalnızca cilt alanında ve koruma haritasına uyarak çalışır.

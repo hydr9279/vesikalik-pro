@@ -117,6 +117,17 @@ function altCiz() {
   ileri.disabled = son ? !S.isler.some(x => x.id !== S.cur && !x.kaydedildi) : !S.cur;
   ileri.onclick = son ? siradaki : () => adimaGit(S.adim + 1);
   if (S.adim === 2 && S.hazirlik) { ileri.textContent = S.hzIlk ? "Rötuşu başlat" : "Alanı uygula"; ileri.disabled = false; ileri.onclick = hazirlikBitir; }
+  const psB = $("#btnPs"), uyari = $("#altUyari");
+  const rotusEkrani = S.adim === 2 && !S.hazirlik && !!S.cur && !S.ana;
+  psB.hidden = !rotusEkrani; uyari.hidden = !rotusEkrani;
+  if (rotusEkrani) {
+    psB.textContent = PS.t && PS.jid === S.cur ? "Photoshop bekleniyor…" : "Photoshop ile aç";
+    psB.onclick = psAc;
+    uyari.innerHTML = S.st && S.st.ps_hazir
+      ? `<b>Photoshop sonucu kullanılıyor.</b> Bu fotoğrafta rötuş ve arka plan ayarları uygulanmaz.<button class="btn kucuk" id="psKaldirB">Photoshop sonucunu kaldır</button>`
+      : `<b>Bu sayfadaki işiniz bittiyse İleri ile Ölçekleme'ye geçin.</b> Photoshop'a geçmeden önce ayarlarınızı bitirin: <b>Ctrl+S</b> yapınca program görüntüyü olduğu gibi alır, efekt uygulamaz ve Ölçekleme'ye geçer.`;
+    const kb = $("#psKaldirB"); if (kb) kb.onclick = psKaldir;
+  }
   $("#donanim").textContent = "Donanım: " + (S.st?.donanim || "—");
   const j = S.cur && isBul(S.cur);
   $("#dosyaBilgi").textContent = j ? `${j.ad} · ${S.fmt[S.fid].ad}` : "";
@@ -230,38 +241,43 @@ async function rotusUygula(p = {}) {
   if (r.ok) { S.st = r; j.rotuslu = true; durumGuncelle(); }
   return r;
 }
-// ------------------------------------------------------------------ Photoshop köprüsü
-const PS = {t: null, jid: null, kapsam: null, mesgul: false};
+// ------------------------------------------------------------------ Photoshop köprüsü (yalnız Rötuş ekranı)
+// Bitmiş görüntü (rötuş + seçili arka plan) PNG olarak açılır; Ctrl+S ile kaydedilince program görüntüyü
+// OLDUĞU GİBİ alır (hiçbir efekt yeniden uygulanmaz) ve Ölçekleme adımına geçer.
+const PS = {t: null, jid: null, mesgul: false};
 function psBitir(temiz = true) {
   clearInterval(PS.t); PS.t = null;
-  const bar = $("#psBar"); if (bar) bar.remove();
   if (temiz && PS.jid) api.ps_birak(PS.jid);
   PS.jid = null;
+  altCiz();
 }
-async function psAc(kapsam) {
+async function psAc() {
   if (PS.t) psBitir();
-  const r = await cagir("ps_ac", S.cur, S.fid, kapsam);
+  const r = await cagir("ps_ac", S.cur, S.fid);
   if (!r.ok) { bildir("Photoshop açılamadı: " + (r.hata || ""), true); return; }
-  PS.jid = S.cur; PS.kapsam = kapsam;
-  const bar = h(`<div id="psBar" class="bildirim ps-bar" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;max-width:720px">
-    <span><b>Photoshop bağlantısı açık.</b> ${r.aciklayan === "photoshop" ? "" : "Photoshop yolu bulunamadı; dosya varsayılan uygulamayla açıldı (Ayarlar → Genel'den yol verin). "}Photoshop'ta ${kapsam === "rotus" ? "rötuşu yapın" : "şeffaflığı (alfa) düzenleyin"}, <b>Ctrl+S</b> ile kaydedin; program otomatik alır. Görüntü boyutunu değiştirmeyin.${kapsam === "arkaplan" ? " (Yalnızca şeffaflık alınır; renk değişikliği alınmaz.)" : ""}</span>
-    <button class="btn kucuk" id="psGeri">Son uygulamayı geri al</button><button class="btn kucuk ana" id="psBit">Bitir</button></div>`);
-  document.body.append(bar);
-  $("#psBit", bar).onclick = () => psBitir();
-  $("#psGeri", bar).onclick = async () => { const q = await cagir("ps_geri_al", PS.jid, S.fid); if (q.ok && S.cur === PS.jid) { S.st = {...q, gorsel_once: S.st.gorsel_once}; ciz(); bildir("Son Photoshop düzenlemesi geri alındı"); } else if (!q.ok) bildir(q.hata, true); };
+  PS.jid = S.cur;
+  bildir(r.aciklayan === "photoshop" ? "Photoshop'ta açıldı. İşiniz bitince Ctrl+S yapın." : "Photoshop yolu bulunamadı; dosya varsayılan uygulamayla açıldı (Ayarlar → Genel'den yol verin).");
   PS.t = setInterval(async () => {
-    if (PS.mesgul || !PS.jid) return;
-    if (S.cur !== PS.jid) return;          // başka fotoğrafa geçildi: o fotoğrafa dönünce izlemeye devam eder
+    if (PS.mesgul || !PS.jid || S.cur !== PS.jid) return;
     PS.mesgul = true;
     try {
       const k = await api.ps_kontrol(PS.jid, S.fid);
       if (k && k.degisti) {
+        const ilk = !(S.st && S.st.ps_hazir);
         const q = await cagir("ps_al", PS.jid, S.fid);
-        if (q.ok) { S.st = {...q, gorsel_once: S.st.gorsel_once}; if (PS.kapsam === "rotus") isBul(S.cur).rotuslu = true; ciz(); bildir(q.ps_uyari || `Photoshop düzenlemesi uygulandı (değişen alan %${q.ps_degisen})`); }
-        else bildir(q.hata || "Photoshop dosyası alınamadı", true);
+        if (q.ok) {
+          S.st = {...q, gorsel_once: S.st.gorsel_once};
+          if (S.adim === 2 && ilk) { bildir("Photoshop sonucu alındı. Ölçekleme adımına geçiliyor."); await adimaGit(3); }
+          else { ciz(); bildir("Photoshop sonucu güncellendi"); }
+        } else bildir(q.hata || "Photoshop dosyası alınamadı", true);
       }
     } finally { PS.mesgul = false; }
   }, 1200);
+  altCiz();
+}
+async function psKaldir() {
+  const q = await cagir("ps_kaldir", S.cur, S.fid);
+  if (q.ok) { S.st = {...q, gorsel_once: S.st.gorsel_once}; ciz(); bildir("Photoshop sonucu kaldırıldı; otomatik görüntüye dönüldü"); }
 }
 async function gorunumYenile(mode) {
   S.gorunum = mode;
@@ -1002,9 +1018,8 @@ function panelArkaplan(p) {
   lab.onclick = modelLab;
   const mdk = h(`<button class="btn kucuk genis" title="Saç ve kenarı fırçayla elle düzeltin: her dokunuş anında görünür, otomatik işlem yoktur">✎ Manuel dekupe · saç düzenle${st.manuel_var && st.manuel_var[1] ? " ●" : ""}</button>`);
   mdk.onclick = () => manuelAc("dekupe");
-  const psb = h(`<button class="btn kucuk genis" title="Maskeyi Photoshop'ta düzenleyin; Ctrl+S ile kaydedince program otomatik alır">Photoshop ile aç (maske)</button>`);
-  psb.onclick = () => psAc("arkaplan");
-  b1.append(lab, mdk, psb);
+  if (S.st.ps_hazir) b1.append(h(`<div class="uyari-kutu"><b>Photoshop sonucu kullanılıyor</b>Bu fotoğrafta arka plan ayarları uygulanmaz. Değiştirmek için Rötuş ekranındaki "Photoshop sonucunu kaldır"a basın.</div>`));
+  b1.append(lab, mdk);
   if ((S.modeller || []).some(x => x.key === "vitmatte" && x.var && !x.kapali))
     b1.append(secim("vm", "ViTMatte ile kenar rafine et (ticari değil)", !!m.vitmatte, async v => { const r = await cagir("matte", S.cur, S.fid, {vitmatte: v}, true); if (r.ok) { S.st = r; ciz(); } }, "Saç kenarındaki belirsiz bandı ince ayarlar; yavaştır"));
   b1.append(h(`<div class="not">Kullanılan: <b>${esc(((S.modeller || []).find(x => x.key === st.model) || {}).ad || st.model)}</b> · ${esc(st.donanim)}</div>`));
@@ -1103,6 +1118,7 @@ function panelRotus(p) {
   const r = S.st.rotus, f = S.fmt[S.fid];
   const set = (k) => async (v) => { const x = await rotusUygula({[k]: v}); delete TON[k]; if (x.ok) { S.st.gorsel_once = S.st.gorsel_once; sahneCiz(); panelCiz(); } };
   const pr = h(`<section class="bolum"></section>`);
+  if (S.st.ps_hazir) pr.append(h(`<div class="uyari-kutu"><b>Photoshop sonucu kullanılıyor</b>Bu fotoğrafta rötuş ayarları uygulanmaz. Değiştirmek için alttaki "Photoshop sonucunu kaldır"a basın.</div>`));
   const as_ = S.st.asiri;
   if (as_ && as_.durum !== "ok") pr.append(h(`<div class="uyari-kutu ${as_.durum === "bad" ? "kotu" : ""}"><b>${as_.durum === "bad" ? "Rötuş çok fazla" : "Rötuş belirgin"}</b>${esc(as_.metin)}</div>`));
   const yg = yogunlukDurum(r);
@@ -1111,9 +1127,7 @@ function panelRotus(p) {
   pr.append(ygK);
   const mrt = h(`<button class="btn genis ana manuel-buyuk" title="Photoshop benzeri klon damgası, yama, iyileştirme, parlama gider ve daha fazlası: her vuruş anında etki eder"><span style="font-size:22px">✎</span><span style="display:flex;flex-direction:column;align-items:flex-start;line-height:1.2"><b style="font-size:15px">Manuel rötuş ekranı</b><small style="font-weight:500;opacity:.85">Photoshop benzeri araçlar${S.st.manuel_var && S.st.manuel_var[0] ? " · düzenleme var ●" : ""}</small></span></button>`);
   mrt.onclick = () => manuelAc("rotus");
-  const psr = h(`<button class="btn genis" style="margin-top:6px;padding:9px 12px" title="Rötuşlu görüntüyü Photoshop'ta açar; Ctrl+S ile kaydedince değişen yerler programa alınır">Photoshop ile aç (rötuş)</button>`);
-  psr.onclick = () => psAc("rotus");
-  pr.append(mrt, psr);
+  pr.append(mrt);
   const ab_ = h(`<button class="btn kucuk genis" style="margin-top:6px" title="Rötuşun çalışacağı alanı fırça veya serbest seçimle düzenleyin">Rötuş alanını düzenle${S.st.alan_sayisi ? ` (${S.st.alan_sayisi})` : ""}</button>`);
   ab_.onclick = hazirlikAc;
   pr.append(ab_);
@@ -1586,9 +1600,10 @@ function hakkinda() {
     <div style="font-weight:700;letter-spacing:.03em">HAYDAR ALTINSABAN yapımıdır · Tüm hakları saklıdır</div>
     <div class="not">HAYAL MEDYA · 0312 264 0 888 &nbsp;·&nbsp; Haydar Altınsaban · 0554 990 49 59</div></div>
     <div class="modal-ic">
-    <h3 style="margin:0;font-size:13px;color:var(--soluk);letter-spacing:.08em">SÜRÜM NOTLARI · 1.5.0</h3>
+    <h3 style="margin:0;font-size:13px;color:var(--soluk);letter-spacing:.08em">SÜRÜM NOTLARI · 1.5.1</h3>
     <ul class="not" style="margin:0;padding-left:18px;line-height:1.7;color:var(--yazi)">
-      <li><b>Yeni (1.5.0):</b> <b>Photoshop köprüsü</b> (Arka Plan ve Rötuş sekmelerinde "Photoshop ile aç"; Ctrl+S ile kaydedince değişiklik otomatik alınır); <b>Frekans ayırma</b> paneli (renk/ton eşitleme, doku miktarı); <b>Tam test</b> (Ayarlar → Hata kaydı: tek zip rapor).</li>
+      <li><b>Yeni (1.5.1):</b> Photoshop köprüsü yenilendi: yalnızca <b>Rötuş</b> ekranında, alt barda kırmızı "Photoshop ile aç" düğmesi. Rötuş ve seçili arka plan birleşmiş bitmiş görüntü PNG olarak açılır; <b>Ctrl+S</b> sonrası program görüntüyü olduğu gibi alır (hiçbir efekt uygulanmaz) ve Ölçekleme'ye geçer. Arka Plan ekranındaki Photoshop düğmesi kaldırıldı.</li>
+      <li><b>1.5.0:</b> <b>Photoshop köprüsü</b> (Arka Plan ve Rötuş sekmelerinde "Photoshop ile aç"; Ctrl+S ile kaydedince değişiklik otomatik alınır); <b>Frekans ayırma</b> paneli (renk/ton eşitleme, doku miktarı); <b>Tam test</b> (Ayarlar → Hata kaydı: tek zip rapor).</li>
       <li><b>1.4.8:</b> Rötuş öncesi <b>Hazırlık</b> adımı: program yüzü gösterir, fırça veya serbest seçimle rötuş alanı düzeltilir; tek sürgülü rötuş yoğunluğu (Hafif / Orta / Güçlü); aşırı rötuş uyarısı; performans günlüğü (Ayarlar → Hata kaydı).</li>
       <li><b>1.4.7:</b> Listeden fotoğrafa dönünce kaldığı adımdan devam; kadraj kontrolü uyarısı; kenar tamamlama ayarı.</li>
       <li><b>1.4.6:</b> Başlıklar açılır/kapanır; yeni Seç aracı (V); Geri/İleri okları ve bilgi satırı; leke noktaları kırmızı→yeşil, sağ tıkla ayar/silme; Ön ayar kaydet; Kamera klasörü kaldırıldı.</li>

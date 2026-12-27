@@ -90,6 +90,7 @@ class Job:
         self._retouch_key = None
         self._pre_key = None; self._pre_out = None; self._pre_skin = None   # ışık/renk ve keskinlik öncesi ara sonuç (çubuklar canlı çalışsın diye)
         self._fg_cache = None
+        self.hazir = None            # Photoshop'ta tamamlanmış birleşik görüntü (varsa hiçbir efekt yeniden uygulanmaz)
         self.edits = []
         self.gecmis = {"rotus": [], "arkaplan": []}      # genel geri/ileri: (ad, anlık görüntü)
         self.ileri_yigin = {"rotus": [], "arkaplan": []}
@@ -927,8 +928,11 @@ class Job:
         if mult is None:
             mult = 1 if preview else SS
         M, (Wc, Hc), ppm, s = self.transform(fmt, mult)
+        hazir = getattr(self, "hazir", None)
         src = self.Wr if (self.Wr is not None and stage != "raw") else self.W
-        if stage != "raw":
+        if hazir is not None and stage != "raw":
+            src = hazir
+        elif stage != "raw":
             src = self._shaped(src)
         interp = cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC
         if s < 0.5:
@@ -946,7 +950,7 @@ class Job:
                 inb = None
         if inb is not None and mod == "yumusat":
             canvas = _kenar_yumusat(canvas, inb)
-        if self.A is None:
+        if self.A is None or (hazir is not None and stage != "raw"):
             return self._finish(canvas, fmt, preview)
         A = cv2.warpAffine(self._shaped(self.A) if stage != "raw" else self.A, M, (Wc, Hc), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         if inb is not None and mod == "doldur":
@@ -982,6 +986,35 @@ class Job:
             a = A[..., None]
             out = np.clip(Fg.astype(np.float32) * a + back * (1 - a), 0, 255).astype(np.uint8)
         return self._finish(out, fmt, preview)
+
+    def birlesik(self, fmt: dict) -> np.ndarray:
+        """Rötuş + seçili arka plan (+ şekillendirme) birleşmiş, çalışma çözünürlüğünde tek görüntü (BGR).
+        Photoshop köprüsünde dışa aktarılır; geometri (kadraj) uygulanmaz."""
+        src = self.Wr if self.Wr is not None else self.W
+        src = self._shaped(src)
+        if self.A is None:
+            return src.copy()
+        H, W = src.shape[:2]
+        A = np.clip(self._shaped(self.A), 0, 1)
+        bg = self.bg
+        tip = bg["tip"]
+        if tip == "auto":
+            tip = "original" if fmt["fon"] == "original" else "solid"
+        if tip == "original":
+            out = src.astype(np.float32)
+            inv = (1 - A)[..., None]
+            if bg.get("fon_temizle", 0) > 0:
+                smooth = _smooth_fill(out, 1 - A, 1 / 25)
+                t = bg["fon_temizle"] / 100.0
+                out = out * (1 - inv * t) + smooth * inv * t
+            if bg.get("fon_aydinlat", 0) > 0:
+                t = bg["fon_aydinlat"] / 100.0 * 0.6
+                out = out + (255 - out) * t * inv
+            return np.clip(out, 0, 255).astype(np.uint8)
+        Fg = self._shaped(self._foreground())
+        back = self._background(fmt, bg, tip, W, H)
+        a = A[..., None]
+        return np.clip(Fg.astype(np.float32) * a + back * (1 - a), 0, 255).astype(np.uint8)
 
     def _background(self, fmt, bg, tip, Wc, Hc):
         if tip == "solid":

@@ -26,7 +26,7 @@ async def main():
             if name == 'ps_kontrol':
                 kontrol["n"] += 1
                 return await r.fulfill(json={"ok": True, "aktif": True, "degisti": kontrol["n"] == 2})
-            if name == 'ps_al': return await r.fulfill(json={**STATE, "ps_degisen": 0.42, "ps_uyari": ""})
+            if name == 'ps_al': return await r.fulfill(json={**STATE, "ps_hazir": True})
             if name == 'ps_ayar': return await r.fulfill(json={"ok": True, "yol": "", "var": False, "bulunan": "C:/Program Files/Adobe/Adobe Photoshop 2025/Photoshop.exe"})
             if name in ('ps_birak', 'ps_geri_al'): return await r.fulfill(json=STATE)
             return await r.continue_()
@@ -35,25 +35,23 @@ async def main():
         await pg.evaluate("""(st) => { S.isler=[{id:'j1',ad:'yuz.jpg',kucuk:st.gorsel,maskeli:true,analizli:true,rotuslu:true}]; S.cur='j1'; S.st=st; S.fid='bio56'; S.ayar.hizli_mod=false; S.ana=false; S.adim=2; ciz(); }""", STATE)
         await pg.wait_for_timeout(600)
         panel = await pg.inner_text('#panel')
-        assert 'FREKANS AYIRMA' in panel.upper(), 'frekans paneli yok'
-        print('frekans sürgüleri:', await pg.evaluate("['fr1','fr2','fr3','fr4'].map(i=>!!document.getElementById('k_'+i))"))
-        await pg.evaluate("document.getElementById('k_fr3').value=-40; document.getElementById('k_fr3').dispatchEvent(new Event('change'))"); await pg.wait_for_timeout(800)
-        son = [c for c in cagrilar if c[0] == 'retouch'][-1][1][2]
-        print('retouch frekans:', son.get('frekans'))
-        assert son['frekans']['doku'] == -40
-        assert 'Photoshop ile aç (rötuş)' in panel
-        await pg.click('text=Photoshop ile aç (rötuş)'); await pg.wait_for_timeout(300)
-        assert await pg.locator('#psBar').count() == 1, 'bar yok'
-        print('bar:', (await pg.inner_text('#psBar'))[:90].replace('\n', ' '))
+        assert 'Photoshop ile aç' not in panel, 'panelde PS düğmesi kalmamalı'
+        print('alt bar PS düğmesi:', await pg.is_visible('#btnPs'), '| yazı:', (await pg.inner_text('#btnPs')))
+        print('kırmızı:', await pg.evaluate("getComputedStyle(document.getElementById('btnPs')).backgroundColor"))
+        uy = await pg.inner_text('#altUyari'); print('sabit uyarı:', uy[:110].replace('\n', ' '))
+        assert await pg.is_visible('#altUyari') and 'Ctrl+S' in uy and 'Ölçekleme' in uy
+        await pg.screenshot(path='/tmp/ps1.png')
+        await pg.click('#btnPs'); await pg.wait_for_timeout(300)
+        print('alt:', await pg.inner_text('#btnPs'))
         await pg.wait_for_timeout(3800)
         print('API çağrıları:', [c[0] for c in cagrilar if c[0].startswith('ps_')])
         assert any(c[0] == 'ps_al' for c in cagrilar), 'ps_al çağrılmadı'
-        await pg.screenshot(path='/tmp/ps1.png')
-        await pg.click('#psBit'); await pg.wait_for_timeout(300)
-        assert await pg.locator('#psBar').count() == 0
-        # arka plan
+        print('adım sonra:', await pg.evaluate("S.adim"))
+        assert await pg.evaluate("S.adim") == 3, 'Ölçekleme adımına geçmedi'
+        # Arka plan sekmesinde PS düğmesi yok
         await pg.evaluate("S.adim=1; ciz()"); await pg.wait_for_timeout(500)
-        print('arka plan PS düğmesi:', 'Photoshop ile aç (maske)' in await pg.inner_text('#panel'))
+        ab = await pg.inner_text('#panel'); print('arka plan PS düğmesi var mı:', 'Photoshop ile aç' in ab); assert 'Photoshop ile aç' not in ab
+        print('arka planda alt bar PS:', await pg.is_visible('#btnPs'))
         print('JS hataları:', errs)
         await br.close()
 asyncio.run(main())
