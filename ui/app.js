@@ -1426,6 +1426,7 @@ async function ayarlar(sekme = "genel") {
   if (sekme === "genel") {
     g.append(h(`<div class="alan"><label>Varsayılan kayıt klasörü (boşsa her seferinde sorulur)</label><div class="satir"><input type="text" id="aKl" value="${esc(S.ayar.varsayilan_klasor)}"><button class="btn kucuk" id="aKlS">Seç…</button><button class="btn kucuk" id="aKlT">Temizle</button></div></div>`));
     g.append(secim("hm2", "Hızlı mod", S.ayar.hizli_mod, v => kaydetA({hizli_mod: v})));
+    g.append(secim("rh", "Tam hassasiyetli cilt yumuşatma (daha yavaş)", !!S.ayar.rotus_hassas, v => kaydetA({rotus_hassas: v}), "Kapalıyken rötuş daha hızlıdır; görüntü farkı gözle fark edilmez. Açıkken yumuşatma tam çözünürlükte yapılır."));
     const psA = await api.ps_ayar();
     const psK = h(`<div class="alan" style="margin-top:10px"><label>Photoshop yolu (boşsa otomatik aranır)</label><div class="satir"><input type="text" id="psYol" value="${esc(S.ayar.photoshop_yolu || "")}" placeholder="${esc(psA.bulunan || "C:\\Program Files\\Adobe\\Adobe Photoshop …\\Photoshop.exe")}"><button class="btn" id="psSec">Seç…</button><button class="btn" id="psBulB">Otomatik bul</button></div><div class="not" id="psNot">${psA.bulunan ? "Bulunan: " + esc(psA.bulunan) : "Photoshop otomatik bulunamadı; yolu seçin."}</div></div>`);
     $("#psYol", psK).onchange = e => kaydetA({photoshop_yolu: e.target.value.trim()});
@@ -1602,7 +1603,7 @@ function hakkinda() {
     <div class="modal-ic">
     <h3 style="margin:0;font-size:13px;color:var(--soluk);letter-spacing:.08em">SÜRÜM NOTLARI · 1.5.1</h3>
     <ul class="not" style="margin:0;padding-left:18px;line-height:1.7;color:var(--yazi)">
-      <li><b>Yeni (1.5.1):</b> Photoshop köprüsü yenilendi: yalnızca <b>Rötuş</b> ekranında, alt barda kırmızı "Photoshop ile aç" düğmesi. Rötuş ve seçili arka plan birleşmiş bitmiş görüntü PNG olarak açılır; <b>Ctrl+S</b> sonrası program görüntüyü olduğu gibi alır (hiçbir efekt uygulanmaz) ve Ölçekleme'ye geçer. Arka Plan ekranındaki Photoshop düğmesi kaldırıldı.</li>
+      <li><b>Yeni (1.5.1):</b> Photoshop köprüsü yenilendi: yalnızca <b>Rötuş</b> ekranında, alt barda kırmızı "Photoshop ile aç" düğmesi. Rötuş ve seçili arka plan birleşmiş bitmiş görüntü PNG olarak açılır; <b>Ctrl+S</b> sonrası program görüntüyü olduğu gibi alır (hiçbir efekt uygulanmaz) ve Ölçekleme'ye geçer. Arka Plan ekranındaki Photoshop düğmesi kaldırıldı. Rötuş, kalite değişmeden hızlandırıldı (özellikle ekran kartsız bilgisayarlarda).</li>
       <li><b>1.5.0:</b> <b>Photoshop köprüsü</b> (Arka Plan ve Rötuş sekmelerinde "Photoshop ile aç"; Ctrl+S ile kaydedince değişiklik otomatik alınır); <b>Frekans ayırma</b> paneli (renk/ton eşitleme, doku miktarı); <b>Tam test</b> (Ayarlar → Hata kaydı: tek zip rapor).</li>
       <li><b>1.4.8:</b> Rötuş öncesi <b>Hazırlık</b> adımı: program yüzü gösterir, fırça veya serbest seçimle rötuş alanı düzeltilir; tek sürgülü rötuş yoğunluğu (Hafif / Orta / Güçlü); aşırı rötuş uyarısı; performans günlüğü (Ayarlar → Hata kaydı).</li>
       <li><b>1.4.7:</b> Listeden fotoğrafa dönünce kaldığı adımdan devam; kadraj kontrolü uyarısı; kenar tamamlama ayarı.</li>

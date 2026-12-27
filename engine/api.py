@@ -40,6 +40,7 @@ class Api:
             import engine.job as _J
             _m = storage.load_settings().get("kenar_modu", "uzat")
             _J.KENAR_MODU = _m if _m in ("uzat", "doldur", "yumusat") else "uzat"
+            _J.HASSAS_YUMUSATMA = bool(storage.load_settings().get("rotus_hassas", False))
         except Exception:
             pass
 
@@ -1082,6 +1083,11 @@ class Api:
         return storage.public_settings()
 
     def update_settings(self, changes, pw=""):
+        if "rotus_hassas" in changes:
+            import engine.job as _J
+            _J.HASSAS_YUMUSATMA = bool(changes["rotus_hassas"])
+            for _j in self._jobs.values():
+                _j._pre_key = None; _j._retouch_key = None
         if "kenar_modu" in changes:
             import engine.job as _J
             _J.KENAR_MODU = changes["kenar_modu"] if changes["kenar_modu"] in ("uzat", "doldur", "yumusat") else "uzat"

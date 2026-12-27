@@ -6,6 +6,8 @@ SÜRÜM 1.5.1
 - Photoshop köprüsü yeniden tasarlandı: yalnızca Rötuş ekranında, alt barda kırmızı "Photoshop ile aç" düğmesi (yanında sabit bilgilendirme yazısı). Rötuş ve seçili arka plan birleşmiş BİTMİŞ görüntü tek PNG olarak Photoshop'ta açılır. Photoshop'ta Ctrl+S yapınca program görüntüyü olduğu gibi alır; rötuş, arka plan veya başka hiçbir efekt yeniden uygulanmaz ve program Ölçekleme adımına geçer.
 - Photoshop sonucu kullanılırken Rötuş ve Arka Plan panelleri bilgi verir; alt bardaki "Photoshop sonucunu kaldır" ile otomatik görüntüye dönülür.
 - Arka Plan ekranındaki Photoshop düğmesi kaldırıldı.
+- Hız: rötuş, görüntü kalitesi değişmeden belirgin hızlandırıldı (büyük bulanıklıklar küçültülmüş görüntüde, cilt yumuşatma yarım çözünürlükte, koruma haritası bir kez hesaplanıp saklanıyor). Özellikle ekran kartsız bilgisayarlarda fark eder. İsterseniz Ayarlar → Genel'den "Tam hassasiyetli cilt yumuşatma" açılarak eski tam çözünürlüklü yumuşatmaya dönülebilir. Yapay zekâ modelleri değişmedi.
+- Performans günlüğü: arka plan ve rötuşun alt adımlarının süreleri de kayda yazılır.
 
 SÜRÜM 1.5.0
 - Photoshop köprüsü: Arka Plan sekmesinde "Photoshop ile aç (maske)", Rötuş sekmesinde "Photoshop ile aç (rötuş)". Görüntü PNG olarak Photoshop'ta açılır; Photoshop'ta düzenleyip Ctrl+S ile kaydedince program değişikliği otomatik alır. Rötuşta Photoshop'ta değişen pikseller manuel yama olarak eklenir; arka planda şeffaflık (alfa) kanalı alınır. Görüntü boyutunu değiştirmeyin. "Son uygulamayı geri al" düğmesi vardır. Photoshop yolu Ayarlar → Genel'den verilir (boşsa otomatik aranır).

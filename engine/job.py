@@ -11,6 +11,7 @@ import numpy as np
 
 from . import face as F
 from . import models
+from . import perf as _perf
 from .formats import FORMATS, GRADIENTS, GRADIENT_DEFAULTS, SOLIDS, MM, photo_px
 from . import shape as SH
 from .finish import DEFAULT_PRO, DEFAULT_KESKIN, skin_sample_mask, portrait_smooth, clone_apply, unsharp
@@ -33,6 +34,17 @@ DEFAULT_BG = {"tip": "auto", "renk": "#FFFFFF", "degrade": 1, "merkez_x": 0.5, "
               "sertlik": 1.3, "ic": None, "dis": None, "fon_aydinlat": 35, "fon_temizle": 60}
 
 
+def _gblur(img, sigma):
+    """Büyük sigmalı Gauss bulanıklığı: küçültülmüş görüntüde yapılıp büyütülür (düzgün sonuç için fark ölçülemez, 10-100 kat hızlı)."""
+    if sigma < 10:
+        return cv2.GaussianBlur(img, (0, 0), sigma)
+    f = int(max(2, min(8, sigma / 3)))
+    h, w = img.shape[:2]
+    k = cv2.resize(img, (max(1, w // f), max(1, h // f)), interpolation=cv2.INTER_AREA)
+    k = cv2.GaussianBlur(k, (0, 0), sigma / f)
+    return cv2.resize(k, (w, h), interpolation=cv2.INTER_LINEAR)
+
+
 def _smooth_fill(img, w, rel_sigma):
     """Ağırlıklı (normalize) büyük bulanıklık — küçük ölçekte hesaplanır, hızlıdır."""
     H, W = w.shape
@@ -50,6 +62,7 @@ def _key(d) -> str:
     return hashlib.md5(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()
 
 
+HASSAS_YUMUSATMA = False   # True: cilt yumuşatma (bilateral) tam çözünürlükte (yavaş); False: yarım çözünürlük (hızlı, fark ölçülemeyecek kadar küçük)
 KENAR_MODU = "uzat"   # fotoğraf dışı kenarlar: uzat | doldur | yumusat (Ayarlar'dan değişir)
 
 
@@ -103,6 +116,7 @@ class Job:
 
     # ------------------------------------------------------------------ analiz
     def analyze(self, prog=lambda p, m: None):
+        self._prot_cache = None
         prog(0.05, "Yüz aranıyor")
         faces = F.detect(self.orig)
         if not faces:
@@ -203,7 +217,8 @@ class Job:
         key = models.best_matte_model(self.matte_params.get("model", "auto"))
         info = models.MODELS[key]
         prog(0.5, f"Arka plan ayrıştırılıyor ({info.get('ad', key)})")
-        x = models.norm_input(self.W, info["size"], info["mean"], info["std"])
+        with _perf.parca("arka plan · girdi hazırlama"):
+            x = models.norm_input(self.W, info["size"], info["mean"], info["std"])
         s = models.session(key)
         out = np.squeeze(models.run(key, {s.get_inputs()[0].name: x})[0]).astype(np.float32)
         if out.ndim == 3:   # çok kanallı çıktı: ilk kanal
@@ -233,17 +248,22 @@ class Job:
         prog(0.7, "Saç kenarları iyileştiriliyor")
         I = self.W.astype(np.float32) / 255
         r = max(2, int(max(self.W.shape[:2]) / 400))
-        self.A_fine = np.clip(guided_filter(I, self.A_model, r, 1e-4), 0, 1).astype(np.float32)
-        self.A_coarse = np.clip(guided_filter(I, self.A_model, r * 3, 1e-2), 0, 1).astype(np.float32)
+        with _perf.parca("arka plan · saç kenarı (guided filter)"):
+            self.A_fine = np.clip(guided_filter(I, self.A_model, r, 1e-4), 0, 1).astype(np.float32)
+            self.A_coarse = np.clip(guided_filter(I, self.A_model, r * 3, 1e-2), 0, 1).astype(np.float32)
         # Fon plakası: kişinin arkasındaki fon renginin tahmini (renk farkıyla kenar temizliği için)
-        self.Bplate = _smooth_fill(I, np.clip(1 - self.A_model * 1.4, 0, 1) ** 2, 1 / 18)
-        self.Idiff = np.linalg.norm(I - self.Bplate, axis=2).astype(np.float32)
+        with _perf.parca("arka plan · fon/ön plan plakaları"):
+            self.Bplate = _smooth_fill(I, np.clip(1 - self.A_model * 1.4, 0, 1) ** 2, 1 / 18)
+            self.Idiff = np.linalg.norm(I - self.Bplate, axis=2).astype(np.float32)
         # Ön plan (saç) rengi plakası: kişinin kesin içindeki piksellerden yayılan renk
         self.Fplate = _smooth_fill(I, ((self.A_model > 0.97) & ((self.labels == F.HAIR) | (self.labels == F.HAT))).astype(np.float32), 1 / 30)
-        self.A_color = self._color_alpha(I)
+        with _perf.parca("arka plan · renk alfası"):
+            self.A_color = self._color_alpha(I)
         self.matted = True
-        self._find_suspicious()
-        self.rebuild_alpha()
+        with _perf.parca("arka plan · şüpheli bölgeler"):
+            self._find_suspicious()
+        with _perf.parca("arka plan · maske oluşturma"):
+            self.rebuild_alpha()
         prog(0.8, "Maske hazır")
 
     def _vitmatte_refine(self, A):
@@ -529,6 +549,10 @@ class Job:
         p = self.retouch_params
         L, iod = self.labels, max(self.iod, 1.0)
         H, W = L.shape
+        ck = (id(L), id(img), int(img.ctypes.data), round(float(self.iod), 3), round(float(self.u_eye_y), 2))
+        c = getattr(self, "_prot_cache", None)
+        if c is not None and c[0] == ck:      # ağır kısım yalnızca etiketlere ve görüntüye bağlı: bir kez hesaplanır
+            return self._protect_son(c[1].copy(), p)
         el = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
         prot = np.zeros((H, W), np.float32)
         eyes = ((L == F.LEYE) | (L == F.REYE)).astype(np.uint8)
@@ -564,6 +588,10 @@ class Job:
         hair = keep[lbl].astype(np.uint8)
         prot = np.maximum(prot, cv2.dilate(hair, el(max(2, int(iod * 0.03)))).astype(np.float32))
         prot = cv2.GaussianBlur(prot, (0, 0), max(1.0, iod * 0.012))
+        self._prot_cache = (ck, prot.copy())
+        return self._protect_son(prot, p)
+
+    def _protect_son(self, prot, p):
         prot = np.clip(prot * (p.get("koruma", 85) / 100.0), 0, 1)
         if p.get("koruma_fircalar"):
             prot = np.maximum(prot, self._stroke_mask(p["koruma_fircalar"]))
@@ -694,7 +722,14 @@ class Job:
             prog(0.7, "Cilt yumuşatılıyor")
             sub = img[by0:by1, bx0:bx1]
             d = max(5, int(iod * 0.08))
-            sm = cv2.bilateralFilter(sub, d, 14 + yum * 0.3, d * 1.6).astype(np.float32)
+            with _perf.parca("rötuş · cilt yumuşatma"):
+                if HASSAS_YUMUSATMA or sub.shape[0] * sub.shape[1] < 400_000:
+                    sm = cv2.bilateralFilter(sub, d, 14 + yum * 0.3, d * 1.6).astype(np.float32)
+                else:   # yarım çözünürlükte süz, büyüt (ince doku zaten ayrı katmanda özgünden geri eklenir)
+                    kh, kw = sub.shape[0] // 2, sub.shape[1] // 2
+                    kk = cv2.resize(sub, (kw, kh), interpolation=cv2.INTER_AREA)
+                    dd = max(3, d // 2)
+                    sm = cv2.resize(cv2.bilateralFilter(kk, dd, 14 + yum * 0.3, max(1.0, dd * 1.6)), (sub.shape[1], sub.shape[0]), interpolation=cv2.INTER_CUBIC).astype(np.float32)
             fs = sub.astype(np.float32)
             fine = fs - cv2.GaussianBlur(fs, (0, 0), max(0.8, iod * 0.006))
             target = sm + fine * (doku / 100.0)
@@ -705,7 +740,7 @@ class Job:
             u8 = np.clip(f, 0, 255).astype(np.uint8)
             hsv = cv2.cvtColor(u8, cv2.COLOR_BGR2HSV).astype(np.float32)
             V, S = hsv[..., 2], hsv[..., 1]
-            base = cv2.GaussianBlur(f, (0, 0), max(3, iod * 0.15))
+            base = _gblur(f, max(3, iod * 0.15))
             sh = np.clip((V - 180) / 60.0, 0, 1) * np.clip((120 - S) / 80.0, 0, 1)
             sh = cv2.GaussianBlur(sh, (0, 0), max(1.5, iod * 0.03)) * skin_soft
             a = sh[..., None] * (p["parlama"] / 100.0) * 0.85
@@ -716,7 +751,7 @@ class Job:
             M = np.float32([[1, 0, 0], [0, 1, iod * 0.18]])
             under = cv2.warpAffine(cv2.dilate(eyes, np.ones((3, 3), np.uint8), iterations=int(iod * 0.06)), M, (Ww, Hh))
             under = (under & skin & ~eyes.astype(bool)).astype(np.float32)
-            under = cv2.GaussianBlur(under, (0, 0), iod * 0.05)
+            under = _gblur(under, iod * 0.05)
             lab = cv2.cvtColor(np.clip(f, 0, 255).astype(np.uint8), cv2.COLOR_BGR2LAB).astype(np.float32)
             lab[..., 0] += under * p["gozalti"] / 100.0 * 14
             f = cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR).astype(np.float32)
@@ -793,8 +828,8 @@ class Job:
         # maskeli normalize büyük bulanıklık: cilt dışı renkler karışmasın
         wgt = (m > 0.05).astype(np.float32)
         s2 = sig * 4
-        num = cv2.GaussianBlur(low * wgt[..., None], (0, 0), s2)
-        den = cv2.GaussianBlur(wgt, (0, 0), s2)[..., None]
+        num = _gblur(low * wgt[..., None], s2)
+        den = _gblur(wgt, s2)[..., None]
         large = num / np.maximum(den, 1e-3)
         mm = m[..., None]
         low2 = low.copy()

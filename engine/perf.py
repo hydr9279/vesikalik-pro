@@ -84,3 +84,19 @@ def uygula(sinif, adlar, esik=0.25):
         fn = getattr(sinif, ad, None)
         if fn is not None:
             setattr(sinif, ad, olc(ad, esik)(fn))
+
+
+class parca:
+    """Bir adımın içindeki alt parçaların süresini günlüğe yazar:  with perf.parca("matte · guided filter"): ..."""
+    def __init__(self, ad, esik=0.3):
+        self.ad, self.esik = ad, esik
+
+    def __enter__(self):
+        self.t0 = time.perf_counter()
+        return self
+
+    def __exit__(self, *a):
+        sn = time.perf_counter() - self.t0
+        if sn >= self.esik:
+            log(f"PERF    · {self.ad} | {sn:.2f} sn")
+        return False
