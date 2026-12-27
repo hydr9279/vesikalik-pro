@@ -1,6 +1,6 @@
 ﻿; Hayal Medya Vesikalık Pro — Inno Setup kurulum betiği
 #define Ad "Hayal Medya Vesikalık Pro"
-#define Surum "1.5.2"
+#define Surum "2027.1"
 #ifndef Varyant
   #define Varyant "NVIDIA"
 #endif

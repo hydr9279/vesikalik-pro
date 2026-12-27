@@ -23,6 +23,6 @@ Açılır/kapanır paneller, Kamera klasörünü kaldırma, üst bar sadeleştir
 - Tam test (engine/selftest.py, Ayarlar → Hata kaydı).
 - Sıradaki: arka planda sıradaki fotoğrafı hazırlama; PERF günlüklerine göre hız çalışması; aşırı rötuş eşiklerini doku_kalan verisiyle ayarlama.
 
-## 1.5.2 (27.12.2026)
+## 2027.1 (27.12.2026)
 - Sıradaki fotoğrafı arka planda hazırlama (Api.on_hazirla, perf.AGIR bekleme, iş başına kilit, Ayarlar → Genel anahtarı).
 - Ertelenen: frekans ayırma fırçalı sürüm; PSD (katmanlı) Photoshop çıktısı; aşırı rötuş eşiklerini doku_kalan verisiyle ayarlama; arka plandaki guided filter hızlandırma (yavaş PC 7,6 sn); model yenileme hatırlatması.

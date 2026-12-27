@@ -1,7 +1,7 @@
 ﻿; Hayal Medya Vesikalık Pro — küçük güncelleme paketi (yalnızca program + arayüz)
 ; Kurulu programın üstüne VesikalikPro.exe ve ui klasörünü yazar; modeller ve kullanıcı verisi korunur.
 #define Ad "Hayal Medya Vesikalık Pro"
-#define Surum "1.5.2"
+#define Surum "2027.1"
 #ifndef Varyant
   #define Varyant "NVIDIA"
 #endif
